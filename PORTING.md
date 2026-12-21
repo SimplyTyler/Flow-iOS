@@ -6,11 +6,11 @@ This independent iOS port uses code and artwork from the **[Flow Android Client]
 
 ## Which files come from Flow?
 
-The build reads **66 Kotlin files** from the pinned repository. It compiles **31 unchanged** and adapts or extracts parts of **35**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
+The build reads **71 Kotlin files** from the pinned repository. It compiles **32 unchanged** and adapts or extracts parts of **39**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
 
 | Module | Unchanged Kotlin files | Adapted or excerpted Kotlin files |
 | --- | --- | --- |
-| [Neuro](Port/Neuro/sources.txt) | `NeuroCategories.kt`, `NeuroChunker.kt`, `NeuroEvidence.kt`, `NeuroFormats.kt`, `NeuroKeySpec.kt`, `NeuroPhrases.kt`, `NeuroScoring.kt`, `NeuroTopicCatalog.kt`, `NeuroVectorMath.kt`, `FeedImpressionLedger.kt`, `ChannelMatch.kt`, `NeuroCooldown.kt`, `HomeLaneMix.kt` | `FlowNeuroEngine.kt`, `Models.kt`, `NeuroLanguages.kt`, `NeuroModels.kt`, `NeuroSpecificity.kt`, `NeuroText.kt`, `NeuroTokenizer.kt`, `RankTrace.kt`, `NeuroCardSubject.kt`, `FeedExclusions.kt`, `HomeFeedRanking.kt`, `HomeFeedMixer.kt`, `HomeSubjectSpacing.kt`, `HomeFeedAssembly.kt`, `HomeFeedFilters.kt`, `TasteViewModel.kt` |
+| [Neuro](Port/Neuro/sources.txt) | `NeuroCategories.kt`, `NeuroChunker.kt`, `NeuroEvidence.kt`, `NeuroFormats.kt`, `NeuroKeySpec.kt`, `NeuroPhrases.kt`, `NeuroScoring.kt`, `NeuroTopicCatalog.kt`, `NeuroVectorMath.kt`, `FeedImpressionLedger.kt`, `ChannelMatch.kt`, `NeuroCooldown.kt`, `HomeLaneMix.kt`, `InterestChips.kt` | `FlowNeuroEngine.kt`, `Models.kt`, `NeuroLanguages.kt`, `NeuroModels.kt`, `NeuroSpecificity.kt`, `NeuroText.kt`, `NeuroTokenizer.kt`, `RankTrace.kt`, `NeuroCardSubject.kt`, `FeedExclusions.kt`, `HomeFeedRanking.kt`, `HomeFeedMixer.kt`, `HomeSubjectSpacing.kt`, `HomeFeedAssembly.kt`, `HomeFeedFilters.kt`, `TasteViewModel.kt`, `NeuroClusters.kt`, `NeuroDisplayForms.kt`, `HomeChip.kt`, `HomeChipPolicies.kt` |
 | [Music](Port/Music/sources.txt) | `MusicBrainLearn.kt`, `MusicBrainMixes.kt`, `MusicBrainRanker.kt` | `MusicBrainModels.kt` |
 | [Player](Port/Player/sources.txt) | `SponsorBlockActionPolicy.kt`, `SponsorBlockCategories.kt`, `SponsorBlockSegmentResolver.kt` | `DeArrowBrandingPolicy.kt`, `DeArrowContent.kt`, `PlayerPreferences.kt`, `SponsorBlockSegment.kt` |
 | [Theme](Port/Theme/sources.txt) | `FlowPalettes.kt` | `CustomTheme.kt`, `PaletteColors.kt`, `Theme.kt`, `ThemeCatalog.kt` |
@@ -21,7 +21,7 @@ The build reads **66 Kotlin files** from the pinned repository. It compiles **31
 
 ## What changes on iOS?
 
-[The inventory script](scripts/inventory.py) scans a recursive Git checkout. The pinned revision contains 5,307 tracked files, including 2,824 Kotlin files under the main app source directory. The table counts source inputs, not the proportion of features implemented. SwiftUI adapts the official [screens and navigation](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/app/src/main/java/io/github/aedev/flow/ui) and [reference captures](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/Assets). The Shorts glyphs adapt the upstream vector drawables. The [Android reference workflow](.github/workflows/android-reference.yml) checks the published APK's hash and signing certificate before running it on a disposable emulator.
+[The inventory script](scripts/inventory.py) scans a recursive Git checkout. The pinned revision contains 5,307 tracked files, including 2,824 Kotlin files under the main app source directory. The table counts source inputs, not the proportion of features implemented. SwiftUI adapts the official [screens and navigation](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/app/src/main/java/io/github/aedev/flow/ui) and [reference captures](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/Assets). The Shorts, Music, Subs and Library glyphs adapt upstream vector drawables. The [Android reference workflow](.github/workflows/android-reference.yml) checks the published APK's hash and signing certificate before running it on a disposable emulator.
 
 [Settings](Flow/Settings) uses the upstream settings search algorithm and taste persona logic. Its destinations are limited to iOS functionality. [Watch metadata](Flow/Player/WatchMetadata.swift) supports public descriptions, comments, sorting and replies without account actions. The Recap is a local monthly summary of retained history.
 
@@ -37,6 +37,11 @@ The [watch screen](Flow/Player/WatchScreen.swift) uses the [YouTube IFrame API](
 
 ### Home and topics
 
+The official Android 3.0.5 APK was tested on an Android 14 Pixel emulator. Its first run, dark theme, initial chip order, regional charts and empty screens informed this port. iOS runs the original interest grouping and chip selection logic after reconstructing a local profile. The port uses a three-interaction threshold for cluster eligibility and recalculates the chip set from history instead of storing Android's previous chip masses. Selecting a learned chip uses the first suggested interest query.
+
+[Profiles](Flow/Profiles.swift) provide separate local libraries and notes. The original iOS Library.json remains the default library. Changing profiles leaves app settings, direct media files and their playback history shared. This is organization on one device, without an authentication boundary.
+
+
 [Neuro](Port/Neuro) keeps Flow's feature extraction, learning updates, channel and topic scoring, and diversity rules. It also brings over [40 language tables](Port/Neuro/resources.txt) and the catalog of 201 topics in 10 categories. JavaScriptCore handles Unicode normalization and word boundaries. The tokenizer uses Flow's normalized word forms in place of the JVM Snowball stemmer. Related spellings can score differently.
 
 Each personalized ranking rebuilds its profile from up to 150 recent history entries and 50 saved videos. It excludes videos in the full local history and can omit near-duplicate titles or repeated channels. Choose **Latest** to see all loaded uploads in date order. [Discovery](Flow/Search/CatalogDiscovery.swift) adds rotating YouTube topics and the music showcase. Topic chips query YouTube and fall back to matching local titles and channel names.
@@ -51,7 +56,7 @@ This is a bounded replay from the local library. The Android Room database, cros
 
 ### Music
 
-[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 66 compiled inputs.
+[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 71 compiled inputs.
 
 Swift supplies tracks from the starter music feeds and identifies music history from the channel or how the track was opened. The adapter treats saves as favorite-artist signals. On repeat and Daily mix draw from the local history. A small library can leave either list empty.
 

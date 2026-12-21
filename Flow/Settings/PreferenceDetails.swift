@@ -9,14 +9,15 @@ struct PreferenceDetails: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var playback: NativePlayback
     @EnvironmentObject private var media: MediaStore
-    @AppStorage("appearance") private var appearance = 3
-    @AppStorage("palette") private var palette = "yin-yang"
+    @AppStorage("appearance") private var appearance = 2
+    @AppStorage("palette") private var palette = "default"
     @AppStorage("startTab") private var startTab = 0
     @AppStorage("contentCountry") private var country = ""
     @AppStorage("showTopicChips") private var showChips = true
     @AppStorage("compactFeed") private var compact = false
     @AppStorage("showContinueWatching") private var showResume = true
     @AppStorage("showLocalResults") private var localResults = true
+    @AppStorage("newVideoAlerts") private var alerts = true
     @AppStorage("commentsEnabled") private var comments = true
     @AppStorage("commentsPreviewEnabled") private var preview = true
     @AppStorage("relatedEnabled") private var related = true
@@ -44,6 +45,7 @@ struct PreferenceDetails: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .toggleStyle(FlowSettingSwitch())
         .background(colors.background)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -112,6 +114,7 @@ struct PreferenceDetails: View {
     @ViewBuilder private var content: some View {
         Section("Home") {
             Toggle("Show topic chips", isOn: $showChips)
+            Toggle("New video alerts in Flow", isOn: $alerts)
             Toggle("Show Shorts in feeds", isOn: $library.showShorts)
             Toggle("Continue watching", isOn: $showResume)
             NavigationLink("Interests & blocked topics") { TopicPreferencesScreen() }

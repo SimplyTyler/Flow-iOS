@@ -96,6 +96,7 @@ struct TopicPreferencesScreen: View {
 }
 
 struct TopicLineLayout: Layout {
+    var rowSpacing: CGFloat = 8
     private func positions(_ views: Subviews, width: CGFloat) -> ([CGRect], CGFloat) {
         var x: CGFloat = 0
         var y: CGFloat = 0
@@ -105,7 +106,7 @@ struct TopicLineLayout: Layout {
             let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
             if x > 0 && x + size.width > width {
                 x = 0
-                y = bottom + 8
+                y = bottom + rowSpacing
             }
             frames.append(CGRect(x: x, y: y, width: size.width, height: size.height))
             bottom = max(bottom, y + size.height)

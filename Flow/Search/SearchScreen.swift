@@ -8,7 +8,7 @@ struct SearchScreen: View {
     @Binding var music: Bool
     var close: () -> Void = {}
     @AppStorage("showLocalResults") private var localResults = true
-    @AppStorage("deepFlowOnSearch") private var privacySwitch = true
+    @AppStorage("deepFlowOnSearch") private var privacySwitch = false
     @StateObject private var search = CatalogSearch()
     @State private var options = false
     @State private var showAll = false

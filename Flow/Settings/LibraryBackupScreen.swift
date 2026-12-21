@@ -144,3 +144,107 @@ struct LibraryBackupScreen: View {
         }
     }
 }
+
+// ImportStep offers the formats the iOS library can actually merge. The
+// original Flow codecs validate playlist and NewPipe archives before preview.
+struct SetupImports: View {
+    @EnvironmentObject private var library: Library
+    @Environment(\.flowColors) private var colors
+    @Binding var imported: Set<String>
+    @State private var kind = "backup"
+    @State private var choosing = false
+    @State private var reading = false
+    @State private var notice: String?
+    @State private var pending: Preview?
+
+    private enum Preview {
+        case snapshot(LibrarySnapshot)
+        case transfer(LibraryImport)
+
+        var message: String {
+            switch self {
+            case .snapshot(let value):
+                return "Merge \(value.subscriptions.count) subscriptions, \(value.playlists.count) playlists and \(value.saved.count) saved videos into this library?"
+            case .transfer(let value):
+                return value.message
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 10)], spacing: 10) {
+                card("backup", "Flow backup", "iOS library", icon: "icloud")
+                card("playlist", "Flow playlist", "Playlist or Watch later", icon: "text.badge.plus")
+                card("subscriptions", "NewPipe", "Subscriptions", icon: "play.circle.fill")
+            }
+            .disabled(reading)
+            if reading { ProgressView("Reading your file…") }
+            if let notice { Text(notice).font(.subheadline) }
+            Text("Everything here is optional. Settings has the same imports.")
+                .font(.caption).foregroundStyle(colors.subtle).padding(.horizontal, 16)
+        }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.json]) { result in
+            reading = true
+            Task {
+                defer { reading = false }
+                do {
+                    let url = try result.get()
+                    if kind == "backup" {
+                        pending = .snapshot(try await LibrarySnapshot.read(url))
+                    } else {
+                        let file = try await readLibraryFile(url, kind: kind)
+                        pending = .transfer(try file.preview(in: library.data))
+                    }
+                } catch {
+                    notice = error.localizedDescription
+                }
+            }
+        }
+        .alert("Import into Flow?", isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }
+        ), presenting: pending) { preview in
+            Button("Cancel", role: .cancel) {}
+            Button("Import") { apply(preview) }
+        } message: { preview in Text(preview.message) }
+    }
+
+    private func card(_ source: String, _ name: String, _ detail: String, icon: String) -> some View {
+        Button {
+            notice = nil
+            kind = source
+            choosing = true
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                ZStack {
+                    Circle().fill(colors.background.opacity(0.6))
+                    if source == "backup" {
+                        Image("FlowLogo").resizable().scaledToFit().frame(width: 20)
+                    } else {
+                        Image(systemName: icon).font(.headline).foregroundStyle(colors.primary)
+                    }
+                }
+                .frame(width: 40, height: 40).padding(.bottom, 8)
+                Text(name).font(.subheadline.weight(.semibold))
+                Text(imported.contains(source) ? "Imported" : detail)
+                    .font(.caption).foregroundStyle(colors.subtle).lineLimit(2).minimumScaleFactor(0.85)
+            }
+            .multilineTextAlignment(.leading).padding(14)
+            .frame(maxWidth: .infinity, minHeight: 116, alignment: .topLeading)
+            .background(colors.surfaceHigh, in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func apply(_ preview: Preview) {
+        switch preview {
+        case .snapshot(let backup): library.data = backup.merging(into: library.data)
+        case .transfer(.playlist(let playlist)): library.data.addPlaylist(playlist)
+        case .transfer(.saved(let videos)): library.data.saved.append(contentsOf: videos)
+        case .transfer(.subscriptions(let channels, _)): library.data.following.append(contentsOf: channels)
+        }
+        library.flush()
+        imported.insert(kind)
+        notice = "Imported into your library."
+    }
+}

@@ -65,7 +65,15 @@ enum MusicSurface: String, CaseIterable, Identifiable {
     var usesHistory: Bool { self == .mix || self == .repeatList }
 }
 
+struct HomeInterest: Decodable, Sendable, Equatable {
+    let key: String
+    let ttl: Double
+    let label: String?
+    let queries: [String]?
+}
+
 struct FlowTaste: Decodable, Sendable {
+    let chips: [HomeInterest]
     let persona: String
     let maturity: Double
     let profile: [Double]
@@ -191,10 +199,16 @@ actor FlowRanker {
                 || profile.musicIDs?.contains(video.id) == true
         }
         let history = profile.history.filter(matches)
+        let favorites = profile.favoriteArtists ?? []
+        var artists = Set<String>()
+        let seeds = candidates.filter { song in
+            guard let artist = favorites.first(where: { $0.id == song.channelID || $0.title == song.channel }) else { return false }
+            return artists.insert(artist.id).inserted
+        }
         let input = Input(
             candidates: candidates.map { Item($0) },
             history: history.map { Item($0, profile.events?[$0.id]) },
-            saved: profile.saved.filter(matches).map { Item($0) },
+            saved: (profile.saved.filter(matches) + seeds).map { Item($0) },
             following: profile.following.map(\.id), surface: music?.rawValue
         )
         guard let result = runtime?.invoke("flowMusic", input: input),

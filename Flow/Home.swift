@@ -47,7 +47,7 @@ struct FeedVideo: View {
         BrandedVideo(video: video) { title, branding in
             VStack(alignment: .leading, spacing: 0) {
                 Button { library.play(video) } label: {
-                    Thumbnail(video: video, branding: branding, radius: 0)
+                    Thumbnail(video: video, branding: branding, radius: 15)
                         .overlay(alignment: .bottomTrailing) { VideoStamp(video: video) }
                 }.accessibilityLabel("Play \(title)")
                 HStack(alignment: .top, spacing: 10) {
@@ -106,22 +106,32 @@ struct HomeScreen: View {
 
     private var topics: [String] {
         var seen = Set<String>()
-        let preferred = library.data.personalize && !DeepFlow.active ? library.data.preferredTopics ?? [] : []
-        let focus = preferred + Discovery.topics.map(\.name)
-        let names = ["All"] + Array(focus.prefix(2)) + ["New to you", "Recently uploaded", "Live"] + Array(focus.dropFirst(2))
-        return names.filter { seen.insert($0).inserted }
+        let allowed = library.data.personalize && !DeepFlow.active
+        let custom = allowed ? library.data.preferredTopics ?? [] : []
+        let learned = allowed ? library.homeChips.compactMap(\.label) : []
+        let focus = (custom + learned).filter { seen.insert($0.lowercased()).inserted }
+        let watched = allowed && library.homeChips.contains { $0.key == "watched" } ? ["Watched"] : []
+        let base = ["All", "New to you", "Recently uploaded", "Live", "Watched"]
+        return ["All"] + Array(focus.filter { !base.contains($0) }.prefix(4)) +
+            ["New to you", "Recently uploaded", "Live"] + watched
     }
     private var topic: FlowTopic? {
-        guard !["All", "New to you", "Recently uploaded", "Live"].contains(selection) else { return nil }
-        return Discovery.topics.first { $0.name == selection } ?? FlowTopic(name: selection, topics: [selection])
+        guard !["All", "New to you", "Recently uploaded", "Live", "Watched"].contains(selection) else { return nil }
+        let item = library.homeChips.first { $0.label == selection }
+        var topic = Discovery.topics.first { $0.name == selection } ?? FlowTopic(name: selection, topics: [selection])
+        topic.query = item?.queries?.first
+        topic.ttl = item?.ttl ?? 7200
+        return topic
     }
 
     private var items: [Video] {
         let feed = library.recommendations.filter { $0.isShort != true }
+        if selection == "Watched" { return library.data.history.filter { $0.isShort != true } }
         if selection == "Recently uploaded" { return library.videos(from: library.sources).filter { library.data.allowsRecommendation($0) } }
         if selection == "New to you" {
             let known = Set(library.data.history.map(\.channel) + library.data.following.map(\.name))
-            return feed.filter { !known.contains($0.channel) }
+            var seen = known
+            return feed.filter { seen.insert($0.channel).inserted }
         }
         if selection == "Live" { return topicFeed.topicID == "Live" ? topicFeed.videos : feed.filter { $0.isLive == true } }
         if let topic {
@@ -132,7 +142,7 @@ struct HomeScreen: View {
         }
         return feed
     }
-    private var remote: FlowTopic? { selection == "Live" ? FlowTopic(name: "Live", topics: []) : topic }
+    private var remote: FlowTopic? { selection == "Live" ? FlowTopic(name: "Live", topics: [], ttl: 600) : topic }
 
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -242,6 +252,7 @@ struct HomeScreen: View {
                     else { await library.refresh() }
                 }
         }
+        .onChange(of: topics) { if !$0.contains(selection) { selection = "All" } }
         .onChange(of: chips) { if !$0 { selection = "All" } }
         .task(id: selection) { await topicFeed.select(remote) }
         .background(colors.background.ignoresSafeArea())

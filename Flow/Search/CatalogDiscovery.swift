@@ -51,6 +51,20 @@ enum Discovery {
         return (home, await music)
     }
 
+    static func artistTracks(_ favorite: [YouTubeCharts.Item]) async -> [Video] {
+        await withTaskGroup(of: [Video].self) { group in
+            for artist in favorite.shuffled().prefix(3) {
+                group.addTask {
+                    let page = try? await YouTubeMusicSearch.search(artist.title)
+                    return Array((page?.videos ?? []).prefix(8))
+                }
+            }
+            var result: [Video] = []
+            for await songs in group { result.append(contentsOf: songs) }
+            return result
+        }
+    }
+
     private static func showcase() async -> [Video] {
         let page = try? await YouTubeCatalog.musicShowcase()
         return page?.videos ?? []
@@ -70,9 +84,10 @@ final class TopicFeed: ObservableObject {
     private var pages = [String: (at: Date, page: YouTubeResults)]()
 
     func select(_ topic: FlowTopic?, refresh: Bool = false, more: Bool = false) async {
+        let ttl = topic?.ttl ?? 1800
         if more && (topicID != topic?.id || loading || next == nil) { return }
         if !more, !refresh, let topic, topicID == topic.id, !videos.isEmpty,
-           let cached = pages[topic.id], Date().timeIntervalSince(cached.at) < 1800 { return }
+           let cached = pages[topic.id], Date().timeIntervalSince(cached.at) < ttl { return }
         let operation = UUID()
         revision = operation
         let token = more ? next : nil
@@ -85,7 +100,7 @@ final class TopicFeed: ObservableObject {
             topicID = topic?.id ?? ""
         }
         guard let topic else { return }
-        if !more, !refresh, let cached = pages[topic.id], Date().timeIntervalSince(cached.at) < 1800 {
+        if !more, !refresh, let cached = pages[topic.id], Date().timeIntervalSince(cached.at) < ttl {
             videos = cached.page.videos
             next = cached.page.continuation
             return
@@ -94,7 +109,7 @@ final class TopicFeed: ObservableObject {
         defer { if revision == operation { loading = false } }
         do {
             let params = FlowSearchPolicy.params(content: topic.name == "Live" ? "LIVE" : "VIDEOS")
-            let page = try await YouTubeCatalog.search(topic.name, params: params, continuation: token)
+            let page = try await YouTubeCatalog.search(topic.query ?? topic.name, params: params, continuation: token)
             guard revision == operation, !Task.isCancelled else { return }
             if let token {
                 usedTokens.insert(token)

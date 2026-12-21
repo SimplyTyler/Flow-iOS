@@ -14,8 +14,8 @@ struct FlowNavigation: View {
     @Environment(\.flowColors) private var colors
     @EnvironmentObject private var library: Library
     @Binding var selection: Int
-    private let items = [(0, "Home", "house"), (5, "Shorts", "Reel"), (4, "Music", "music.note"),
-                         (2, "Subs", "play.rectangle.on.rectangle"), (3, "Library", "rectangle.stack.play")]
+    private let items = [(0, "Home", "house"), (5, "Shorts", "Reel"), (4, "Music", "FlowMusic"),
+                         (2, "Subs", "FlowSubs"), (3, "Library", "FlowLibrary")]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -29,6 +29,9 @@ struct FlowNavigation: View {
                                 if item.0 == 5 {
                                     Image(active ? "ReelFilled" : "Reel").renderingMode(.template)
                                         .resizable().scaledToFit().frame(width: 21, height: 21)
+                                } else if item.0 != 0 {
+                                    Image(item.2).renderingMode(.template).resizable()
+                                        .scaledToFit().frame(width: 23, height: 23)
                                 } else {
                                     Image(systemName: item.2).symbolVariant(active ? .fill : .none)
                                         .font(.system(size: 19, weight: .medium))
@@ -47,7 +50,7 @@ struct FlowNavigation: View {
             }
         }
         .padding(.top, 6).padding(.bottom, 4)
-        .background(colors.background)
+        .background(colors.surface.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Divider().opacity(0.4) }
         .onAppear { if !library.showShorts && selection == 5 { selection = 0 } }
         .onChange(of: library.showShorts) { if !$0 && selection == 5 { selection = 0 } }
@@ -58,20 +61,19 @@ struct FlowHeader: View {
     @EnvironmentObject private var library: Library
     @Environment(\.flowColors) private var colors
     @AppStorage("deepFlowUntil") private var privateUntil = 0.0
-    @Environment(\.colorScheme) private var scheme
     @AppStorage("seenUploads") private var seen = 0.0
     let title: String
     let search: () -> Void
     let settings: () -> Void
     var add: (() -> Void)? = nil
+    var mode: Binding<Bool>? = nil
+    @AppStorage("newVideoAlerts") private var alerts = true
     private var uploads: [Video] { library.videos(from: library.data.following) }
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
                 if title == "FLOW" {
-                    let mark = Image("FlowLogo").resizable().scaledToFit()
-                        .frame(width: 30, height: 30).saturation(0).contrast(2.6)
-                    if scheme == .dark { mark.colorInvert() } else { mark }
+                    Image("FlowLogo").resizable().scaledToFit().frame(width: 29, height: 29)
                 }
                 Text(title).font(.system(.title3, design: .rounded).weight(title == "FLOW" ? .bold : .medium))
                     .lineLimit(1).minimumScaleFactor(0.75)
@@ -87,8 +89,15 @@ struct FlowHeader: View {
                 Button(action: add) { Image(systemName: "plus").frame(width: 40, height: 44) }
                     .accessibilityLabel("Add channel")
             }
-            Button(action: search) { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }
-                .accessibilityLabel("Search")
+            if let mode {
+                Button { mode.wrappedValue.toggle() } label: {
+                    Image(systemName: mode.wrappedValue ? "list.bullet" : "square.grid.2x2").frame(width: 38, height: 44)
+                }.accessibilityLabel("Toggle view mode")
+            }
+            if title != "Library" {
+                Button(action: search) { Image(systemName: "magnifyingglass").frame(width: 40, height: 44) }
+                    .accessibilityLabel("Search")
+            }
             NavigationLink {
                 List {
                     if uploads.isEmpty {
@@ -101,15 +110,18 @@ struct FlowHeader: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .onAppear { seen = Date().timeIntervalSince1970 }
             } label: {
-                Image(systemName: "bell").frame(width: 44, height: 44)
+                Image(systemName: "bell").frame(width: 38, height: 44)
                     .overlay(alignment: .topTrailing) {
-                        if let day = uploads.first?.published, day.timeIntervalSince1970 > seen {
+                        if alerts, let day = uploads.first?.published, day.timeIntervalSince1970 > seen {
                             Circle().fill(Color.red).frame(width: 7, height: 7).padding(9)
                         }
                     }
             }.accessibilityLabel("Notifications")
-            Button(action: settings) { Image(systemName: "gearshape").frame(width: 44, height: 44) }
-                .accessibilityLabel("Settings")
+            if title != "Subscriptions" {
+                Button(action: settings) { Image(systemName: "gearshape").frame(width: 40, height: 44) }
+                    .accessibilityLabel("Settings")
+            }
+            ProfileButton()
         }
         .font(.system(size: 20, weight: .regular))
         .padding(.trailing, 5).frame(minHeight: 58).foregroundColor(colors.label)
@@ -124,7 +136,6 @@ struct FlowPill: View {
     var body: some View {
         Button(action: select) {
             HStack(spacing: 5) {
-                if selected { Image(systemName: "checkmark").font(.caption) }
                 Text(name).lineLimit(1).font(.subheadline)
             }
             .padding(.horizontal, 13).padding(.vertical, 8)

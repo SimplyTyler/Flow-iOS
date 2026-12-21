@@ -194,7 +194,7 @@ struct LibraryImportMenu: View {
     }
 }
 
-private func readLibraryFile(_ url: URL, kind: String) async throws -> LibraryFile {
+func readLibraryFile(_ url: URL, kind: String) async throws -> LibraryFile {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     let file = try FileHandle(forReadingFrom: url)

@@ -37,6 +37,9 @@ struct ThemeColors {
     var primary: Color { color("primary", fallback: .systemRed) }
     var onPrimary: Color { color("onPrimary", fallback: .white) }
     var background: Color { color("background", fallback: .systemBackground) }
+    var surfaceHigh: Color { color("surfaceContainerHigh", fallback: .tertiarySystemBackground) }
+    var surfaceHighest: Color { color("surfaceContainerHighest", fallback: .tertiarySystemFill) }
+    var primaryContainer: Color { primary.opacity(0.28) }
     var surface: Color { color("surfaceContainer", fallback: .secondarySystemBackground) }
     var label: Color { color("onSurface", fallback: .label) }
     var subtle: Color { color("onSurfaceVariant", fallback: .secondaryLabel) }

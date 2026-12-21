@@ -8,7 +8,7 @@ enum DeepFlow {
     }
 
     static func setEnabled(_ enabled: Bool) {
-        let hours = UserDefaults.standard.integer(forKey: "deepFlowHours")
+        let hours = (UserDefaults.standard.object(forKey: "deepFlowHours") as? Int) ?? 4
         let expiration = hours > 0 ? Date().addingTimeInterval(Double(hours) * 3600) : Date.distantFuture
         UserDefaults.standard.set(enabled ? expiration.timeIntervalSince1970 : 0.0, forKey: "deepFlowUntil")
     }
@@ -62,7 +62,7 @@ private struct SettingPage: Identifiable, Encodable {
                     "personalization, profile, reset, hidden, blocked channels, impressions, feedback, recommendations"),
         SettingPage("deep", "eye.slash", "Deep Flow Mode", "Pause learning and search history", "Flow Engine",
                     "private, timer, duration, auto-disable, incognito, show on search"),
-        SettingPage("topics", "line.3.horizontal.decrease", "Interests & blocked topics", "Choose what to see more or less of", "Flow Engine",
+        SettingPage("topics", "line.3.horizontal.decrease", "Interests & blocked topics", "Topics you follow and topics you hide", "Flow Engine",
                     "filters, hidden content, preferences, categories, recommendations"),
         SettingPage("appearance", "paintpalette", "Appearance", "Theme, layout and navigation", "Look & feel",
                     "light, dark, amoled, palette, compact feed, color, start tab, homepage"),
@@ -73,9 +73,10 @@ private struct SettingPage: Identifiable, Encodable {
         SettingPage("quality", "4k.tv", "Quality", "Resolution and adaptive bitrate", "Watching",
                     "bandwidth, data, native media, HD, HLS, network, buffer"),
         SettingPage("content", "rectangle.grid.1x2", "Feeds & content", "Home, Shorts, comments and related videos", "Watching",
-                    "history, preview, up next, watched, search, music, continue watching, topics, chips, library"),
+                    "notifications, alerts, history, preview, up next, watched, search, music, continue watching, topics, chips, library"),
         SettingPage("integrations", "puzzlepiece.extension", "Integrations", "SponsorBlock and DeArrow", "Watching",
                     "segments, skip sponsors, titles, thumbnails, branding"),
+        SettingPage("profiles", "person.2", "Profiles", "Switch local profiles", "Your data", "users, accounts, local data"),
         SettingPage("history", "clock.arrow.circlepath", "History & privacy", "Search and watch history, suggestions", "Your data",
                     "clear, remember, resume, positions, delete, local results"),
         SettingPage("downloads", "arrow.down.circle", "Downloads & storage", "Offline files and local media", "Your data",
@@ -109,59 +110,66 @@ struct Preferences: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    searchField
-                    if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        NavigationLink {
-                            TasteScreen()
-                        } label: {
-                            TasteOverview(compact: true)
-                        }
-                        .buttonStyle(.plain)
-                        ForEach(["Flow Engine", "Look & feel", "Watching", "Your data", "About"], id: \.self) { group in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(group).font(.subheadline.weight(.medium)).padding(.horizontal, 14)
-                                VStack(spacing: 2) {
-                                    if group == "Flow Engine" { DeepFlowRows() }
-                                    ForEach(SettingPage.pages.filter { $0.group == group && !["deep", "taste"].contains($0.id) }) {
-                                        row($0)
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "arrow.left").font(.title3)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("Close settings")
+                    Text("Settings").font(.headline)
+                    Spacer()
+                }
+                .padding(.horizontal, 8).frame(height: 56)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 26) {
+                        searchField.padding(.bottom, -18)
+                        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            NavigationLink(value: "taste") {
+                                TasteOverview(compact: true)
+                            }
+                            .buttonStyle(.plain)
+                            ForEach(["Flow Engine", "Look & feel", "Watching", "Your data", "About"], id: \.self) { group in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(group).font(.subheadline.weight(.semibold)).foregroundStyle(colors.primary).padding(.horizontal, 16)
+                                    VStack(spacing: 2) {
+                                        if group == "Flow Engine" { DeepFlowRows() }
+                                        ForEach(SettingPage.pages.filter { $0.group == group && !["deep", "taste"].contains($0.id) }) {
+                                            row($0)
+                                        }
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    if group == "Flow Engine" {
+                                        Text("Long-press the Flow logo or name on Home to switch Deep Flow")
+                                            .font(.caption).foregroundStyle(colors.subtle).padding(.horizontal, 16)
                                     }
                                 }
-                                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                             }
+                        } else if results.isEmpty {
+                            Text("No matching settings").foregroundStyle(colors.subtle).padding(.horizontal)
+                        } else {
+                            VStack(spacing: 2) {
+                                ForEach(results) { row($0) }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         }
-                    } else if results.isEmpty {
-                        Text("No matching settings").foregroundStyle(colors.subtle).padding(.horizontal)
-                    } else {
-                        VStack(spacing: 2) {
-                            ForEach(results) { row($0) }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     }
+                    .padding(.horizontal, 16).padding(.bottom, 24)
+                    .frame(maxWidth: 760).frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .frame(maxWidth: 760).frame(maxWidth: .infinity)
+                .scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(colors.background.ignoresSafeArea())
+            .toggleStyle(FlowSettingSwitch())
             .foregroundStyle(colors.label)
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button { dismiss() } label: { Image(systemName: "arrow.left") }
-                        .accessibilityLabel("Close settings")
-                }
-            }
-            .navigationDestination(for: String.self) { id in destination(id) }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: String.self) { id in destination(id).toolbar(.visible, for: .navigationBar) }
         }
     }
 
     private var searchField: some View {
         HStack(spacing: 14) {
             Image(systemName: "magnifyingglass").foregroundStyle(colors.subtle)
-            TextField("Search settings", text: $query)
+            TextField("Search settings…", text: $query)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .onChange(of: query) { results = SettingPage.search($0) }
             if !query.isEmpty {
@@ -169,7 +177,7 @@ struct Preferences: View {
                     .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 18).frame(minHeight: 52).background(colors.surface, in: Capsule())
+        .padding(.horizontal, 18).frame(minHeight: 44).background(colors.surfaceHigh, in: Capsule())
     }
 
     private func row(_ item: SettingPage) -> some View {
@@ -184,7 +192,7 @@ struct Preferences: View {
                 Image(systemName: "chevron.right").font(.subheadline).foregroundStyle(colors.subtle)
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(colors.surface, in: RoundedRectangle(cornerRadius: 5))
+            .background(colors.surfaceHigh, in: RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -201,6 +209,8 @@ struct Preferences: View {
                 Spacer()
             }
             .navigationTitle("Deep Flow Mode")
+            .toggleStyle(FlowSettingSwitch())
+        case "profiles": FlowProfiles()
         case "backup": LibraryBackupScreen()
         default: PreferenceDetails(page: id, title: SettingPage.pages.first { $0.id == id }?.title ?? "Settings")
         }
@@ -209,32 +219,85 @@ struct Preferences: View {
 
 private struct DeepFlowRows: View {
     @Environment(\.flowColors) private var colors
-    @AppStorage("deepFlowHours") private var hours = 0
-    @AppStorage("deepFlowOnSearch") private var showOnSearch = true
+    @AppStorage("deepFlowHours") private var hours = 4
+    @AppStorage("deepFlowOnSearch") private var showOnSearch = false
 
     var body: some View {
-        DeepFlowSwitch().padding(16).background(colors.surface)
-        HStack(spacing: 16) {
-            Image(systemName: "timer").font(.title3).frame(width: 24)
-            Text("Auto-disable after")
-            Spacer(minLength: 0)
-            Picker("Duration", selection: $hours) {
+        DeepFlowSwitch().padding(16).background(colors.surfaceHigh)
+        Menu {
+            Picker("Pause duration", selection: $hours) {
                 Text("Never").tag(0)
                 Text("1 hour").tag(1)
                 ForEach([2, 4, 6, 8, 12, 24], id: \.self) { value in
                     Text("\(value) hours").tag(value)
                 }
             }
-            .labelsHidden()
-            .onChange(of: hours) { _ in if DeepFlow.active { DeepFlow.setEnabled(true) } }
+        } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "timer").font(.title3).frame(width: 24)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Auto-disable after")
+                    Text(hours == 0 ? "Never" : (hours == 1 ? "1 hour" : "\(hours) hours"))
+                        .font(.subheadline).foregroundStyle(colors.subtle)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.subheadline)
+            }
+            .padding(16).background(colors.surfaceHigh)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 16).padding(.vertical, 10).background(colors.surface)
+        .buttonStyle(.plain)
+        .onChange(of: hours) { _ in if DeepFlow.active { DeepFlow.setEnabled(true) } }
         Toggle(isOn: $showOnSearch) {
             HStack(spacing: 16) {
                 Image(systemName: "magnifyingglass").font(.title3).frame(width: 24)
-                Text("Show on search")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Show on search")
+                    Text("A Deep Flow switch above recent searches").font(.subheadline).foregroundStyle(colors.subtle)
+                }
             }
         }
-        .padding(16).background(colors.surface)
+        .padding(16).background(colors.surfaceHigh)
+    }
+}
+
+// Mirrors FlowSwitchRow's Material track and thumb glyphs. Preserve a
+// native toggle representation for VoiceOver and Switch Control.
+struct FlowSettingSwitch: ToggleStyle {
+    @Environment(\.flowColors) private var colors
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                configuration.isOn.toggle()
+            }
+        } label: {
+            HStack(spacing: 12) {
+                configuration.label.frame(maxWidth: .infinity, alignment: .leading)
+                ZStack(alignment: on ? .trailing : .leading) {
+                    Capsule().fill(on ? colors.primary : colors.surfaceHighest)
+                        .overlay(Capsule().stroke(on ? Color.clear : colors.label.opacity(0.4), lineWidth: 2))
+                    Circle().fill(on ? colors.onPrimary : colors.label.opacity(0.4))
+                        .frame(width: 24, height: 24)
+                        .overlay {
+                            Image(systemName: on ? "checkmark" : "xmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(on ? colors.primary : colors.surfaceHighest)
+                        }
+                        .padding(.horizontal, 4)
+                }
+                .frame(width: 52, height: 32)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(isOn: Binding(get: { configuration.isOn }, set: { configuration.isOn = $0 })) {
+                configuration.label
+            }.toggleStyle(.switch)
+        }
     }
 }

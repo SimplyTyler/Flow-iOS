@@ -11,6 +11,10 @@ struct FlowOnboarding: View {
     @AppStorage("recordQueries") private var recordQueries = true
     @AppStorage("suggestQueries") private var suggestQueries = true
 
+    @AppStorage("newVideoAlerts") private var videoAlerts = true
+    @State private var alerts = true
+    @State private var artists: [YouTubeCharts.Item] = []
+    @State private var imported: Set<String> = []
     @State private var step = 0
     @State private var interests: Set<String> = []
     @State private var selected: [Channel] = []
@@ -29,15 +33,21 @@ struct FlowOnboarding: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             switch step {
-                            case 0, 4:
+                            case 0, 6:
                                 bookend(height: proxy.size.height)
                             case 1:
                                 interestsStep
                             case 2:
                                 intro("Find channels", "Search for channels you already follow and subscribe in one tap.")
                                 SetupChannels(selected: $selected)
+                            case 3:
+                                intro("Pick some artists", "Your music picks start from them. Skip it if you like.")
+                                SetupArtists(selection: $artists)
+                            case 4:
+                                alertsStep
                             default:
-                                privacy
+                                intro("Import your data", "Bring subscriptions and playlists into Flow. Everything is optional.")
+                                SetupImports(imported: $imported)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,7 +61,9 @@ struct FlowOnboarding: View {
                 bottomBar
             }
             .frame(maxWidth: 680).frame(maxWidth: .infinity)
+            .background { backdrop }
             .background(colors.background.ignoresSafeArea())
+            .toggleStyle(FlowSettingSwitch())
             .foregroundStyle(colors.label)
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
@@ -60,6 +72,8 @@ struct FlowOnboarding: View {
                 interests = Set(library.data.preferredTopics ?? [])
                 personalized = library.data.personalize
                 history = library.data.recordHistory
+                artists = library.data.favoriteArtists ?? []
+                alerts = videoAlerts
                 remember = recordQueries
                 suggest = suggestQueries
             }
@@ -76,33 +90,59 @@ struct FlowOnboarding: View {
         }
     }
 
+    private var backdrop: some View {
+        GeometryReader { proxy in
+            let size = min(410, proxy.size.width)
+            let near = [8, 8, 9, 6, 10, 4, 12][step]
+            let far = [6, 4, 10, 8, 12, 4, 8][step]
+            ZStack {
+                colors.background
+                SetupBadge(petals: near, depth: 0.12)
+                    .fill(colors.label.opacity(0.065))
+                    .frame(width: size * 0.95, height: size * 0.95)
+                    .rotationEffect(.degrees(40)).position(x: proxy.size.width, y: 0)
+                SetupBadge(petals: far, depth: 0.12)
+                    .fill(colors.label.opacity(0.065))
+                    .frame(width: size * 0.7, height: size * 0.7)
+                    .rotationEffect(.degrees(-30)).position(x: 0, y: proxy.size.height)
+            }.clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private var topBar: some View {
-        HStack(spacing: 22) {
-            if (1...3).contains(step) {
-                HStack(spacing: 5) {
-                    ForEach(1...3, id: \.self) { index in
-                        Capsule().fill(index <= step ? colors.primary : colors.surface)
-                        if index == step { Capsule().fill(colors.primary).padding(.leading, -8) }
+        HStack(spacing: 24) {
+            if (1...5).contains(step) {
+                GeometryReader { proxy in
+                    let unit = max(0, (proxy.size.width - 16) / 6.4)
+                    HStack(spacing: 4) {
+                        ForEach(1...5, id: \.self) { index in
+                            Capsule().fill(index <= step ? colors.primary : colors.surfaceHighest)
+                                .frame(width: unit * (index == step ? 2.4 : 1))
+                        }
                     }
                 }
-                .frame(height: 5).accessibilityElement().accessibilityLabel("Step \(step) of 3")
+                .frame(height: 6)
+                .accessibilityElement().accessibilityLabel("Step \(step) of 5")
             } else { Spacer() }
-            if step < 4 {
+            if step < 6 {
                 Button("Skip") {
                     if step == 0 { dismiss() }
                     else { move(step + 1) }
                 }
                 .font(.subheadline.weight(.medium))
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
+                .foregroundColor(colors.primary)
             }
         }
-        .padding(.horizontal, 24).frame(minHeight: 48)
+        .padding(.horizontal, 24).frame(minHeight: 60)
     }
 
     private func bookend(height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             ZStack {
-                SetupHero(step: step, width: 220, selected: interests.count)
+                SetupHero(step: step, width: step == 0 ? 220 : 182, selected: interests.count)
                 if step == 0 {
                     satellite("music.note", size: 64, petals: 6).offset(x: -112, y: -96)
                     satellite("play.rectangle", size: 56, petals: 4).offset(x: 116, y: -104)
@@ -121,15 +161,16 @@ struct FlowOnboarding: View {
                     }.frame(height: 28)
                 }
                 Text(step == 0 ? "Make Flow yours" : "You’re all set")
-                    .font(.system(.largeTitle, design: .rounded).weight(.semibold))
+                    .font(.largeTitle.weight(.bold))
                 Text(step == 0 ? "Videos and music around what you love. Setup takes a minute." :
-                        "Your feed is ready. You can change these choices in Settings.")
+                        "Your feed is ready. It gets sharper as you watch.")
                     .font(.body).foregroundStyle(colors.subtle)
-                if step == 4 {
+                if step == 6 {
                     TopicLineLayout {
                         summary("\(interests.count) interests", icon: "heart", page: 1)
-                        summary("\(selected.count + library.data.following.count) channels", icon: "play.rectangle.on.rectangle", page: 2)
-                        summary("Privacy", icon: "hand.raised", page: 3)
+                        summary("\(Set((selected + library.data.following).map(\.id)).count) channels", icon: "play.rectangle.on.rectangle", page: 2)
+                        if !artists.isEmpty { summary("\(artists.count) artists", icon: "music.note", page: 3) }
+                        if !imported.isEmpty { summary("\(imported.count) imports", icon: "tray.and.arrow.down", page: 5) }
                     }.padding(.top, 8)
                 }
             }
@@ -147,7 +188,7 @@ struct FlowOnboarding: View {
     private func summary(_ label: String, icon: String, page: Int) -> some View {
         Button { move(page) } label: {
             Label(label, systemImage: icon).font(.subheadline)
-                .padding(.vertical, 10).padding(.horizontal, 14).background(colors.surface, in: Capsule())
+                .padding(.vertical, 7).padding(.horizontal, 12).background(colors.surfaceHighest, in: RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(.plain)
     }
@@ -156,26 +197,45 @@ struct FlowOnboarding: View {
         VStack(alignment: .leading, spacing: 10) {
             SetupHero(step: step, width: 72, selected: interests.count)
                 .accessibilityHidden(true)
-            Text(title).font(.title.bold())
+            Text(title).font(.title3.bold())
             Text(subtitle).font(.body).foregroundStyle(colors.subtle)
         }
     }
 
     private var interestsStep: some View {
-        LazyVStack(alignment: .leading, spacing: 24) {
+        LazyVStack(alignment: .leading, spacing: 28) {
             intro("What do you enjoy?", interests.count < 3 ?
-                  "Pick a few topics to personalize Home. Selected topics can be sent to YouTube to find videos." :
-                  "Great selection. You can always update this later in Settings.")
+                  "Pick at least 3 topics to personalise your feed. \(3 - interests.count) more to go." :
+                  "Great selection. Flow can use these topics in YouTube searches for your feed.")
             ForEach(Discovery.topics) { category in
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(category.name).font(.headline)
-                    TopicLineLayout {
+                    HStack(spacing: 10) {
+                        Image(systemName: topicSymbol(category.name)).foregroundStyle(colors.primary)
+                        Text(category.name.uppercased()).tracking(1.0).foregroundStyle(colors.subtle)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    TopicLineLayout(rowSpacing: 20) {
                         ForEach(category.topics, id: \.self) { name in
                             interest(name)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func topicSymbol(_ name: String) -> String {
+        switch name {
+        case "Gaming": return "gamecontroller"
+        case "Music": return "music.note"
+        case "Technology": return "desktopcomputer"
+        case "Entertainment": return "film"
+        case "Education": return "graduationcap"
+        case "Health & Fitness": return "heart"
+        case "Lifestyle": return "sun.max"
+        case "Creative": return "paintpalette"
+        case "Science & Nature": return "atom"
+        default: return "newspaper"
         }
     }
 
@@ -190,16 +250,45 @@ struct FlowOnboarding: View {
                 Text(name).font(.subheadline.weight(.medium))
             }
             .foregroundColor(chosen ? colors.onPrimary : colors.label)
-            .padding(.vertical, 10).padding(.horizontal, 14)
-            .background(chosen ? colors.primary : colors.surface, in: Capsule())
+            .padding(.vertical, 8).padding(.horizontal, 15)
+            .background(chosen ? colors.primary : Color.clear, in: Capsule())
+            .overlay(Capsule().stroke(chosen ? Color.clear : colors.label.opacity(0.19), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
+    private var alertsStep: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            intro("Never miss an upload", "Get a heads up when your channels post.")
+            VStack(spacing: 2) {
+                Toggle(isOn: $alerts) {
+                    HStack(spacing: 16) {
+                        Image(systemName: "bell").font(.title3)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("New video alerts")
+                            Text("Show a badge in Flow for new uploads from subscriptions")
+                                .font(.subheadline).foregroundStyle(colors.subtle)
+                        }
+                    }
+                }
+                .padding(16).background(colors.surfaceHigh)
+                DisclosureGroup {
+                    privacy
+                } label: {
+                    Label("History & privacy", systemImage: "hand.raised")
+                }
+                .padding(16).background(colors.surfaceHigh)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            Text("You can change these any time in Settings.")
+                .font(.caption).foregroundStyle(colors.subtle).padding(.horizontal, 16)
+        }
+    }
+
     private var privacy: some View {
         VStack(alignment: .leading, spacing: 20) {
-            intro("History & privacy", "Set how Flow remembers your activity on this device.")
+            Text("Set how Flow remembers your activity on this device.")
             VStack(spacing: 2) {
                 privacyOption("Personalized Home and Music", $personalized)
                 privacyOption("Watch history and resume", $history)
@@ -219,31 +308,36 @@ struct FlowOnboarding: View {
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 14) {
+        let remaining = max(0, 3 - interests.count)
+        let mustChoose = step == 1 && remaining > 0
+        let title = step == 0 ? "Get started" : (step == 6 ? "Start watching" : "Continue")
+        return HStack(spacing: 14) {
             if step == 0 {
                 Button("Restore a backup") { restoring = true }
-                    .font(.subheadline.weight(.medium))
+                    .font(.subheadline.weight(.medium)).foregroundColor(colors.primary)
             } else {
                 Button { move(step - 1) } label: {
                     Image(systemName: "arrow.left").font(.title3)
-                        .frame(width: 54, height: 54).background(colors.surface, in: Circle())
+                        .frame(width: 56, height: 56).background(colors.surfaceHighest, in: Circle())
                 }
                 .accessibilityLabel("Back")
             }
             Button {
-                if step == 4 { finish() }
+                if step == 6 { finish() }
                 else { move(step + 1) }
             } label: {
                 HStack(spacing: 9) {
-                    if step == 4 { Image(systemName: "play.fill") }
-                    Text(step == 0 ? "Get started" : (step == 4 ? "Start watching" : "Continue"))
-                    if step != 4 { Image(systemName: "arrow.right") }
+                    if step == 6 { Image(systemName: "play.fill") }
+                    Text(mustChoose ? "Pick \(remaining) more" : title)
+                    if step != 6 && !mustChoose { Image(systemName: "arrow.right") }
                 }
-                .font(.body.weight(.semibold)).foregroundColor(colors.onPrimary)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(colors.primary, in: Capsule())
+                .font(.body.weight(.semibold))
+                .foregroundColor(mustChoose ? colors.subtle.opacity(0.5) : colors.onPrimary)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(mustChoose ? colors.surface : colors.primary, in: Capsule())
             }
             .buttonStyle(.plain)
+            .disabled(mustChoose)
         }
         .padding(20)
     }
@@ -258,12 +352,14 @@ struct FlowOnboarding: View {
         if !interests.isEmpty || data.preferredTopics != nil { data.preferredTopics = preferred }
         let keys = Set(interests.map { $0.lowercased() })
         data.blockedTopics?.removeAll { keys.contains($0.lowercased()) }
+        data.favoriteArtists = artists
         data.personalize = personalized
         data.recordHistory = history
         var known = Set(data.following.map(\.id))
         data.following += selected.filter { known.insert($0.id).inserted }
         library.data = data
         library.flush()
+        videoAlerts = alerts
         recordQueries = remember
         suggestQueries = suggest
         // RootView refreshes once after dismissal, including a skipped setup.
@@ -278,6 +374,7 @@ private struct SetupChannels: View {
     @State private var text = ""
     @State private var query = ""
     @State private var channels: [Channel] = []
+    @State private var showSuggestions = false
     @State private var avatars: [String: URL] = [:]
     @State private var loading = false
     @State private var failed = false
@@ -286,14 +383,14 @@ private struct SetupChannels: View {
     private var visible: [Channel] {
         if !query.isEmpty { return channels }
         var ids = Set<String>()
-        return (selected + Catalog.starter).filter { ids.insert($0.id).inserted }
+        return (selected + (showSuggestions ? Catalog.starter : [])).filter { ids.insert($0.id).inserted }
     }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: "magnifyingglass").foregroundStyle(colors.subtle)
-                TextField("Search channels", text: $text)
+                TextField("Search channels…", text: $text)
                     .focused($editing).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .submitLabel(.search).onSubmit(submit)
                 if !text.isEmpty {
@@ -303,9 +400,17 @@ private struct SetupChannels: View {
                         .accessibilityLabel("Search")
                 }
             }
-            .padding(.horizontal, 18).frame(minHeight: 52).background(colors.surface, in: Capsule())
+            .padding(.horizontal, 18).frame(minHeight: 44).background(colors.surfaceHigh, in: Capsule())
             if loading { ProgressView("Searching YouTube…") }
             else if failed { Text("Couldn’t load channels. Try searching again.").foregroundStyle(colors.subtle) }
+            else if visible.isEmpty && query.isEmpty {
+                VStack(spacing: 12) {
+                    Text("Type a channel name to search").font(.subheadline).foregroundStyle(colors.subtle)
+                    Button("Show suggested channels") { showSuggestions = true }
+                        .font(.subheadline.weight(.medium))
+                }
+                .frame(maxWidth: .infinity).padding(24)
+            }
             else if visible.isEmpty { Text("No channels found for “\(query)”").foregroundStyle(colors.subtle) }
             else {
                 Text(query.isEmpty ? "Suggested channels" : "Channels from video results")
@@ -377,15 +482,16 @@ private struct SetupHero: View {
     let selected: Int
 
     var body: some View {
-        let icon = ["", "square.grid.2x2", "play.rectangle.on.rectangle", "hand.raised", "checkmark"][step]
-        let petals = [18, 4 + min(selected, 3), 9, 6, 12][step]
+        let icon = ["", "square.grid.2x2", "play.rectangle.on.rectangle", "music.note.list", "bell.badge", "tray.and.arrow.down", "checkmark"][step]
+        let petals = [10, 4 + min(selected, 3), 9, 6, 8, 4, 12][step]
         ZStack {
-            SetupBadge(petals: petals).fill(colors.primary.opacity(0.19))
+            SetupBadge(petals: petals, depth: step == 0 || step == 1 ? 0.12 : 0.05)
+                .fill(colors.primaryContainer).rotationEffect(.degrees(step == 1 ? 45 : -90))
             if step == 0 {
                 Image("FlowLogo").resizable().scaledToFit().frame(width: width * 0.46)
             } else {
-                Image(systemName: icon).font(.system(size: width * 0.42, weight: .medium))
-                    .foregroundStyle(colors.primary)
+                Image(systemName: icon).font(.system(size: width * 0.4, weight: .medium))
+                    .foregroundStyle(colors.label)
             }
         }
         .frame(width: width, height: width)
@@ -394,15 +500,16 @@ private struct SetupHero: View {
 }
 
 // Radial, rounded approximations of Flow's Material soft burst and cookie shapes.
-private struct SetupBadge: Shape {
+struct SetupBadge: Shape {
     let petals: Int
+    var depth: CGFloat = 0.07
     func path(in rect: CGRect) -> Path {
         if petals == 0 { return Path(ellipseIn: rect) }
         var path = Path()
         let radius = min(rect.width, rect.height) / 2
         for sample in 0...240 {
             let angle = Double(sample) / 240 * .pi * 2
-            let distance = radius * (0.93 + 0.07 * CGFloat(cos(Double(petals) * angle)))
+            let distance = radius * (1 - depth + depth * CGFloat(cos(Double(petals) * angle)))
             let point = CGPoint(x: rect.midX + distance * CGFloat(cos(angle)), y: rect.midY + distance * CGFloat(sin(angle)))
             if sample == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }

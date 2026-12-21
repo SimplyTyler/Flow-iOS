@@ -10,56 +10,69 @@ final class FlowDelegate: NSObject, UIApplicationDelegate {
 @main
 struct FlowApp: App {
     @UIApplicationDelegateAdaptor(FlowDelegate.self) private var delegate
-    @StateObject private var library = Library()
     @StateObject private var media = MediaStore.shared
     @StateObject private var playback = NativePlayback()
-    @Environment(\.scenePhase) private var phase
-    @AppStorage("appearance") private var appearance = 3
-    @AppStorage("palette") private var palette = "yin-yang"
-    @AppStorage("deepFlowUntil") private var privateUntil = 0.0
-    @AppStorage("nativeBackground") private var background = true
+    @AppStorage("activeProfileID") private var activeProfile = "default"
 
     var body: some Scene {
         WindowGroup {
-            let colors = FlowPalette.colors(id: palette, black: appearance == 3)
-            RootView()
-                .environmentObject(library)
+            ProfileWindow()
+                .id(activeProfile)
                 .environmentObject(media)
                 .environmentObject(playback)
-                .environment(\.flowColors, colors)
-                .preferredColorScheme(appearance == 0 ? nil : (appearance == 1 ? .light : .dark))
-                .tint(colors.primary)
-                .onAppear {
-                    playback.recordHistory = library.data.recordHistory && !DeepFlow.active
-                    library.openCopy = { [weak media, weak playback] video in
-                        guard let playback else { return false }
-                        if UserDefaults.standard.object(forKey: "preferCopies") as? Bool != false,
-                           let asset = media?.copyForVideo(video.id) {
-                            playback.play(asset)
-                            return true
-                        }
-                        if playback.current != nil { playback.stop() }
-                        return false
-                    }
-                }
-                .onChange(of: library.data.recordHistory) { playback.recordHistory = $0 && !DeepFlow.active }
-                .task(id: privateUntil) {
-                    library.scheduleRanking()
-                    playback.recordHistory = library.data.recordHistory && !DeepFlow.active
-                    let delay = privateUntil - Date().timeIntervalSince1970
-                    guard delay > 0, delay < 86400 * 7 else { return }
-                    do { try await Task.sleep(nanoseconds: UInt64(delay * 1e9) + 100_000_000) } catch { return }
-                    if !DeepFlow.active { privateUntil = 0 }
-                }
-                .onChange(of: phase) { newPhase in
-                    if newPhase != .active { library.flush() }
-                    playback.setBackground(newPhase == .background)
-                }
-                .onChange(of: background) { _ in playback.setBackground(phase == .background) }
-                #if DEBUG && targetEnvironment(simulator)
-                .task { await NativeSmoke.runIfNeeded(media: media, playback: playback) }
-                #endif
         }
+    }
+}
+
+private struct ProfileWindow: View {
+    @StateObject private var library = Library()
+    @EnvironmentObject private var media: MediaStore
+    @EnvironmentObject private var playback: NativePlayback
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("appearance") private var appearance = 2
+    @AppStorage("palette") private var palette = "default"
+    @AppStorage("deepFlowUntil") private var privateUntil = 0.0
+    @AppStorage("nativeBackground") private var background = true
+
+    var body: some View {
+        let colors = FlowPalette.colors(id: palette, black: appearance == 3)
+        RootView()
+            .environmentObject(library)
+            .environmentObject(media)
+            .environmentObject(playback)
+            .environment(\.flowColors, colors)
+            .preferredColorScheme(appearance == 0 ? nil : (appearance == 1 ? .light : .dark))
+            .tint(colors.primary)
+            .onAppear {
+                playback.recordHistory = library.data.recordHistory && !DeepFlow.active
+                library.openCopy = { [weak media, weak playback] video in
+                    guard let playback else { return false }
+                    if UserDefaults.standard.object(forKey: "preferCopies") as? Bool != false,
+                       let asset = media?.copyForVideo(video.id) {
+                        playback.play(asset)
+                        return true
+                    }
+                    if playback.current != nil { playback.stop() }
+                    return false
+                }
+            }
+            .onChange(of: library.data.recordHistory) { playback.recordHistory = $0 && !DeepFlow.active }
+            .task(id: privateUntil) {
+                library.scheduleRanking()
+                playback.recordHistory = library.data.recordHistory && !DeepFlow.active
+                let delay = privateUntil - Date().timeIntervalSince1970
+                guard delay > 0, delay < 86400 * 7 else { return }
+                do { try await Task.sleep(nanoseconds: UInt64(delay * 1e9) + 100_000_000) } catch { return }
+                if !DeepFlow.active { privateUntil = 0 }
+            }
+            .onChange(of: phase) { newPhase in
+                if newPhase != .active { library.flush() }
+                playback.setBackground(newPhase == .background)
+            }
+            .onChange(of: background) { _ in playback.setBackground(phase == .background) }
+            #if DEBUG && targetEnvironment(simulator)
+            .task { await NativeSmoke.runIfNeeded(media: media, playback: playback) }
+            #endif
     }
 }
 
@@ -142,7 +155,7 @@ struct RootView: View {
         }
         .background(colors.background.ignoresSafeArea())
         .onChange(of: country) { _ in Task { await library.refresh() } }
-        .task(id: library.data.preferredTopics ?? []) {
+        .task(id: (library.data.preferredTopics ?? []) + (library.data.favoriteArtists ?? []).map { $0.id }) {
             if library.lastRefresh != nil {
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
                 guard !onboarding else { return }
@@ -164,7 +177,7 @@ struct RootView: View {
             completedSetup = true
             Task { await library.refresh() }
         }) { FlowOnboarding() }
-        .sheet(isPresented: $showSettings) { Preferences() }
+        .fullScreenCover(isPresented: $showSettings) { Preferences() }
         .sheet(item: $request, onDismiss: {
             if let id = selectedID {
                 selectedID = nil

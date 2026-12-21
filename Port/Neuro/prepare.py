@@ -90,6 +90,23 @@ def adapt_text():
 
 
 def adapt_home():
+    # Preserve Flow's pure cluster algorithm, chip order, TTLs and query selection.
+    src = read("NeuroClusters.kt")
+    write("NeuroClusters.kt", src + """
+private fun MutableMap<String, Double>.merge(key: String, value: Double, combine: (Double, Double) -> Double) {
+    this[key] = this[key]?.let { combine(it, value) } ?: value
+}
+""")
+    src = read("NeuroDisplayForms.kt")
+    model = src[src.index("data class DisplayForm("):src.index("/**", src.index("data class DisplayForm("))]
+    labels = src[src.index("    fun label("):src.index("    /**", src.index("    fun capitalized"))]
+    write("NeuroDisplayForms.kt", "package io.github.aedev.flow.data.recommendation\n" + model +
+          "internal object NeuroDisplayForms {\n" + labels + "\n}\n")
+    src = read("HomeChip.kt").split("/** A mix:")[0]
+    write("HomeChip.kt", src)
+    src = read("HomeChipPolicies.kt").split("/** Only channels")[0]
+    write("HomeChipPolicies.kt", src.replace("import io.github.aedev.flow.data.local.VideoHistoryEntry", ""))
+
     # Android's Your Taste chart and its numeric scales, without Hilt/Compose.
     taste = read("TasteViewModel.kt")
     write("TasteViewModel.kt", "package io.github.aedev.flow.data.recommendation\n" +

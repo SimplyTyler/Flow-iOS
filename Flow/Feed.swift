@@ -98,6 +98,7 @@ struct VideoRow: View {
 }
 
 struct VideoMenu: View {
+    @State private var addingNote = false
     @EnvironmentObject private var library: Library
     let video: Video
     var body: some View {
@@ -109,6 +110,7 @@ struct VideoMenu: View {
                 Label(library.isQueued(video) ? "Remove from queue" : "Add to queue", systemImage: "text.badge.plus")
             }
             PlaylistButton(video: video)
+            Button { addingNote = true } label: { Label("Note", systemImage: "note.text") }
             Button { library.data.toggleLike(video) } label: {
                 Label(library.data.likedVideos?.contains(where: { $0.id == video.id }) == true ? "Remove like" : "Like",
                       systemImage: "hand.thumbsup")
@@ -137,6 +139,7 @@ struct VideoMenu: View {
                 .frame(width: 36, height: 44).contentShape(Rectangle())
         }
         .accessibilityLabel("Options for \(video.title)")
+        .sheet(isPresented: $addingNote) { FlowNoteEditor(video: video) }
     }
 }
 

@@ -3,6 +3,7 @@
 import io.github.aedev.flow.data.model.Video
 import io.github.aedev.flow.data.recommendation.*
 import io.github.aedev.flow.ui.screens.home.*
+import io.github.aedev.flow.ui.screens.home.chips.*
 
 @JsExport
 fun flowTopics(@Suppress("UNUSED_PARAMETER") input: String): String =
@@ -109,6 +110,24 @@ fun flowTaste(input: String): String {
     val engine = replay(data, NeuroTokenizer(), emptyMap())
     val brain = engine.profile
     val result = js("({})")
+    val clusters = NeuroClusters.buildClusters(
+        brain.globalVector.topics, brain.topicAffinities, brain.channelTopicProfiles,
+        NeuroTopicCatalog.TOPIC_CATEGORIES, { it.lowercase() },
+    )
+    val groups = InterestChips.groups(clusters, { brain.totalInteractions >= 3 })
+    val set = InterestChips.stable(InterestChipSet(), groups, ((data.now as Double) * 1000).toLong())
+    val interests = InterestChips.chips(set, groups)
+    val chips = visibleChips(interests, emptySet(), false, entries(data.history).size >= 4, "all")
+    result.chips = chips.map { chip ->
+        val row = js("({})")
+        row.key = chip.key
+        row.ttl = chip.ttlMs.toDouble() / 1000.0
+        if (chip is HomeChip.Interest) {
+            row.label = chip.interest.label
+            row.queries = interestQueries(chip.interest).toTypedArray()
+        }
+        row
+    }.toTypedArray()
     result.persona = engine.persona.name
     result.maturity = (brain.totalInteractions / MATURE_INTERACTIONS).coerceIn(0f, 1f)
     result.profile = brain.globalVector.traits().values.toTypedArray()

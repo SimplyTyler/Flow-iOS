@@ -34,6 +34,7 @@ struct CollectionState: Codable {
     var musicQueries: [String]?
     var videoQueries: [String]?
     // Optional for libraries saved before recommendation feedback existed.
+    var favoriteArtists: [YouTubeCharts.Item]?
     var preferredTopics: [String]?
     var blockedTopics: [String]?
     var blockedChannels: [Channel]?

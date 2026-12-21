@@ -27,3 +27,8 @@ app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeSubjectSpacing.kt
 app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeFeedAssembly.kt
 app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeFeedFilters.kt
 app/src/main/java/io/github/aedev/flow/ui/screens/settings/taste/TasteViewModel.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/InterestChips.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroClusters.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroDisplayForms.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/chips/HomeChip.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/chips/HomeChipPolicies.kt

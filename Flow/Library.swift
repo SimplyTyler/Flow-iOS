@@ -22,6 +22,7 @@ final class Library: ObservableObject {
             save()
             if data.personalize != oldValue.personalize || data.saved != oldValue.saved ||
                 data.following != oldValue.following || data.history != oldValue.history ||
+                data.favoriteArtists != oldValue.favoriteArtists ||
                 data.dismissedVideos != oldValue.dismissedVideos || data.blockedChannels != oldValue.blockedChannels ||
                 data.preferredTopics != oldValue.preferredTopics || data.blockedTopics != oldValue.blockedTopics ||
                 data.repetitiveVideos != oldValue.repetitiveVideos || data.likedVideos != oldValue.likedVideos ||
@@ -41,6 +42,7 @@ final class Library: ObservableObject {
         didSet { scheduleRanking() }
     }
     @Published private(set) var recommendations = [Video]()
+    @Published private(set) var homeChips = [HomeInterest]()
     @Published private(set) var music = [Video]()
     @Published private(set) var shorts = [Video]()
     @Published var showShorts = !UserDefaults.standard.bool(forKey: "hideShorts") {
@@ -70,9 +72,14 @@ final class Library: ObservableObject {
     private var saveTask: Task<Void, Never>?
 
     let isFirstLaunch: Bool
+    let profileID: String
 
     init() {
-        let url = URL.applicationSupportDirectory.appendingPathComponent("Library.json")
+        let active = UserDefaults.standard.string(forKey: "activeProfileID") ?? "default"
+        let identifier = UUID(uuidString: active)?.uuidString ?? "default"
+        profileID = identifier
+        let filename = identifier == "default" ? "Library.json" : "Library-" + identifier + ".json"
+        let url = URL.applicationSupportDirectory.appendingPathComponent(filename)
         isFirstLaunch = !FileManager.default.fileExists(atPath: url.path)
         file = url
         do {
@@ -140,6 +147,7 @@ final class Library: ObservableObject {
         let tracks = (catalog.isEmpty ? videos(from: Catalog.music) : catalog).filter { data.allowsRecommendation($0) }
         rankingUnavailable = false
         guard personal else {
+            homeChips = []
             recommendations = home
             music = tracks
             return
@@ -153,6 +161,9 @@ final class Library: ObservableObject {
             guard !Task.isCancelled else { return }
             let watched = Set(snapshot.history.map(\.id))
             self?.recommendations = main ?? home.filter { !watched.contains($0.id) }
+            let profile = await ranker.taste(snapshot)
+            guard !Task.isCancelled else { return }
+            self?.homeChips = profile?.chips ?? []
             let mix = await ranker.rank(tracks, using: snapshot, music: selected)
             guard !Task.isCancelled else { return }
             self?.music = mix ?? tracks
@@ -197,10 +208,13 @@ final class Library: ObservableObject {
     }
 
     private func refreshDiscovery(_ queries: [String], request: UUID) async {
+        let artists = data.personalize && !DeepFlow.active ? data.favoriteArtists ?? [] : []
+        async let favorites = Discovery.artistTracks(artists)
         let fresh = await Discovery.fetch(queries)
+        let songs = await favorites
         guard request == refreshID, !Task.isCancelled else { return }
         if !fresh.home.isEmpty { discovery = fresh.home }
-        if !fresh.music.isEmpty { musicCatalog = fresh.music }
+        if !fresh.music.isEmpty || !songs.isEmpty { musicCatalog = merge(songs, fresh.music) }
         scheduleRanking()
     }
 

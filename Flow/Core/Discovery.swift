@@ -4,6 +4,8 @@ import Foundation
 struct FlowTopic: Decodable, Identifiable {
     let name: String
     let topics: [String]
+    var query: String?
+    var ttl: Double?
     var id: String { name }
 
     func matches(_ video: Video) -> Bool {

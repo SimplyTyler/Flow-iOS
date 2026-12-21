@@ -77,29 +77,52 @@ enum YouTubeMusicSearch {
         try Task.checkCancellation()
         let version = await versions.current()
         let request = try makeRequest(text, kind: kind, continuation: continuation, version: version)
-        let (data, response) = try await session.data(for: request)
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse, http.url?.scheme == "https", http.url?.host == "music.youtube.com",
-              data.count < 8_000_000 else { throw YouTube.LookupError.invalidResponse }
-        guard http.statusCode == 200 else { throw YouTube.LookupError.http(http.statusCode) }
+        let data = try await load(request)
         var result = try parse(data)
         if result.continuation == continuation { result.continuation = nil }
         return result
     }
 
+    static func catalog(browseID: String? = nil, query: String? = nil,
+                        params: String? = nil, country: String? = nil) async throws -> Data {
+        let version = await versions.current()
+        var fields = [String: Any]()
+        if let browseID { fields["browseId"] = browseID }
+        if let query { fields["query"] = query }
+        if let params { fields["params"] = params }
+        if let country { fields["formData"] = ["selectedValues": [country]] }
+        let request = try makeRequest(path: browseID == nil ? "search" : "browse",
+                                      fields: fields, continuation: nil, version: version)
+        return try await load(request)
+    }
+
+    private static func load(_ request: URLRequest) async throws -> Data {
+        try Task.checkCancellation()
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.url?.scheme == "https", http.url?.host == "music.youtube.com",
+              data.count < 8_000_000 else { throw YouTube.LookupError.invalidResponse }
+        guard http.statusCode == 200 else { throw YouTube.LookupError.http(http.statusCode) }
+        return data
+    }
+
     static func makeRequest(_ query: String, kind: Kind, continuation: String?,
                             version: String) throws -> URLRequest {
-        var parts = URLComponents(string: origin + "/youtubei/v1/search")!
+        let fields = continuation == nil ? ["query": query, "params": kind.params] : [:]
+        return try makeRequest(path: "search", fields: fields, continuation: continuation, version: version)
+    }
+
+    private static func makeRequest(path: String, fields: [String: Any], continuation: String?,
+                                    version: String) throws -> URLRequest {
+        var parts = URLComponents(string: origin + "/youtubei/v1/" + path)!
         let client = ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "en",
                       "gl": YouTubeCatalog.country]
-        var body: [String: Any] = ["context": ["client": client]]
+        var body = fields
+        body["context"] = ["client": client]
         var items = [URLQueryItem(name: "prettyPrint", value: "false")]
         if let continuation {
             items.append(URLQueryItem(name: "continuation", value: continuation))
             items.append(URLQueryItem(name: "ctoken", value: continuation))
-        } else {
-            body["query"] = query
-            body["params"] = kind.params
         }
         parts.queryItems = items
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
@@ -157,7 +180,7 @@ enum YouTubeMusicSearch {
         return result
     }
 
-    private static func track(_ row: Object) -> (Video, YouTubeResults.Detail)? {
+    static func track(_ row: [String: Any]) -> (Video, YouTubeResults.Detail)? {
         let endpoint = node(row, "navigationEndpoint")
         guard endpoint["browseEndpoint"] == nil else { return nil }
         let play = node(row, "overlay", "musicItemThumbnailOverlayRenderer", "content",
@@ -181,7 +204,11 @@ enum YouTubeMusicSearch {
         let artist = credits.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
         let channelID = credits.compactMap { node($0, "navigationEndpoint", "browseEndpoint")["browseId"] as? String }
             .first { YouTube.channelID($0) == $0 }
-        let fields = metadata.compactMap { $0["text"] as? String }
+        // WEB_REMIX playlist and album pages place durations in a fixed column.
+        let fixed = (row["fixedColumns"] as? [Object] ?? []).flatMap {
+            node($0, "musicResponsiveListItemFixedColumnRenderer", "text")["runs"] as? [Object] ?? []
+        }
+        let fields = (metadata + fixed).compactMap { $0["text"] as? String }
         let duration = fields.last { $0.range(of: #"^\d{1,3}(:[0-5]\d){1,2}$"#, options: .regularExpression) != nil }
         let views = fields.first { $0.lowercased().hasSuffix(" views") || $0.lowercased().hasSuffix(" view") }
         var video = Video(id: id, title: title, channel: artist.isEmpty ? "YouTube Music" : artist, channelID: channelID)

@@ -55,6 +55,10 @@ module.exports = function(flowNeuro, flowImpression, flowTaste) {
   assert.equal(rank([stars, food], { history, repetitive: [{ ...stars, played: now - 8 * 86400 }] })[0], stars.id)
   assert.equal(rank([{ ...food, duration: 40000 }, stars])[0], stars.id)
   const chart = JSON.parse(flowTaste(JSON.stringify({ now, hour: 10, history })))
+  const freshChips = JSON.parse(flowTaste(JSON.stringify({ now, hour: 10, history: [] }))).chips
+  assert.deepEqual(freshChips.map(c => c.key), ['all', 'new', 'recent', 'live'])
+  assert.equal(chart.chips.at(-1).key, 'watched')
+  assert.equal(freshChips.at(-1).ttl, 600)
   assert.equal(chart.persona, 'INITIATE')
   assert.ok(Math.abs(chart.maturity - history.length / 250) < 1e-6)
   for (const axis of [chart.profile, chart.now]) {

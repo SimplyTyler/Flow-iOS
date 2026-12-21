@@ -39,13 +39,13 @@ struct TasteOverview: View {
         VStack(spacing: 18) {
             HStack(spacing: 16) {
                 ZStack {
-                    Image(systemName: "seal.fill").resizable().foregroundStyle(colors.label.opacity(0.2))
+                    SetupBadge(petals: 8).fill(colors.primaryContainer)
                     Text(persona.emblem).font(.title3)
                 }
                 .frame(width: compact ? 56 : 68, height: compact ? 56 : 68)
                 VStack(alignment: .leading, spacing: 4) {
                     if compact { Text("Your taste").font(.subheadline.weight(.medium)).foregroundStyle(colors.primary) }
-                    Text(persona.title).font(.title2)
+                    Text(persona.title).font(compact ? .headline : .title2)
                     Text(persona.description).font(.subheadline).foregroundStyle(colors.subtle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -57,7 +57,7 @@ struct TasteOverview: View {
             }
         }
         .multilineTextAlignment(.leading)
-        .padding(18).background(colors.surface, in: RoundedRectangle(cornerRadius: 26))
+        .padding(16).background(colors.surfaceHigh, in: RoundedRectangle(cornerRadius: 26))
         .task {
             if compact { preview = await Self.engine.taste(library.data) }
         }
@@ -148,6 +148,9 @@ struct TasteScreen: View {
         VStack(alignment: .leading, spacing: 18) {
             NavigationLink { TopicPreferencesScreen() } label: {
                 Label("Interests & blocked topics", systemImage: "line.3.horizontal.decrease")
+            }
+            NavigationLink { FavouriteArtistsScreen() } label: {
+                Label("Favorite artists", systemImage: "music.mic")
             }
             NavigationLink { HiddenContentScreen() } label: {
                 Label("Hidden content", systemImage: "eye.slash")

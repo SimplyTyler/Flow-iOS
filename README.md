@@ -31,13 +31,13 @@ To **install manually**, save the [unsigned IPA](https://github.com/SimplyTyler/
 
 ## What runs on iOS
 
-On first launch you can choose interests, subscriptions and history settings or skip setup. Existing installations keep their library. The five tabs are **Home**, **Shorts**, **Music**, **Subs** and **Library**. Use the magnifier at the top to search. Under **Settings**, try **Your taste**, **Interests & blocked topics** and **Deep Flow Mode**. Hold the Home logo to pause or resume learning.
+On first launch you can choose interests, subscriptions and history settings or skip setup. Existing installations keep their library. The five tabs are **Home**, **Shorts**, **Music**, **Subs** and **Library**. Use the magnifier on Home or Music to search. The profile button switches between local libraries. App settings and personal media files are shared. Under **Settings**, try **Your taste**, **Interests & blocked topics** and **Deep Flow Mode**. Hold the Home logo to pause or resume learning.
 
 
 | Feature | What you can do |
 | --- | --- |
-| Home | Choose interests, discover videos, resume playback and tune FlowNeuro with likes, impressions, Not interested and Too repetitive. |
-| Music | Use Speed dial, Shuffle play, artist search, Quick picks, Discover and Radio. MusicBrain uses your listening history for On repeat and Daily mix. |
+| Home | Choose interests, see learned topics, discover videos, resume playback and tune FlowNeuro with likes, impressions, Not interested and Too repetitive. |
+| Music | Explore country charts, top artists, moods and genres. Use Speed dial, Shuffle play, artist search, Quick picks, Discover and Radio. MusicBrain uses your listening history for On repeat and Daily mix. |
 | Shorts | Swipe vertically, tap a Short to play, save or share it, or hide Shorts in Settings. |
 | Search and channels | Search YouTube, Shorts, live streams, songs and music videos in native results. Filter by upload date, duration, HD, captions or watch history. Paste a video link or follow a channel using its `UC` ID or `/channel/` URL. |
 | Library | Save videos, manage a queue, make playlists and import Flow playlist or NewPipe subscription JSON. Watch Later merges into Saved. Imports skip channels without an ID. |
@@ -54,11 +54,11 @@ Open **Search**, enter a title or artist, then press **Search** on the keyboard.
 
 **Your files and direct media links** can play in the background with lock screen controls. **YouTube watch links** open in YouTube’s embedded player, which does not support downloads or background playback through Flow. Some videos require sign-in or opening YouTube.
 
-1. Open **Library → Downloads → +**. Import an audio or video file from Files, or paste a direct HTTPS link you have permission to use.
+1. Open **Library → Downloads** or **Local media**. Import an audio or video file from Files, or paste a direct HTTPS link you have permission to use.
 2. Choose **Add link** to stream or **Add and download** to keep a copy. A checkmark means Flow validated the file. Check **Offline** for saved copies or **Downloading** to view or cancel transfers.
 3. Tap the down arrow to minimize the player. Use **Settings → Player & playback** to adjust background audio and rewind after a pause.
 
-For a video you own, [export your upload](https://support.google.com/youtube/answer/56100) and select **Personal copy** then **Attach my copy** on its watch page in Flow. Flow prefers that copy on future plays unless you turn off the preference. You can also find it in **Downloads & files**.
+For a video you own, [export your upload](https://support.google.com/youtube/answer/56100) and select **Personal copy** then **Attach my copy** on its watch page in Flow. Flow prefers that copy on future plays unless you turn off the preference. You can also find it in **Downloads**.
 
 <details>
 <summary>Supported formats and storage</summary>
@@ -73,7 +73,7 @@ Downloads may use cellular data. Flow checks free space before saving and keeps 
 
 Your history, playlists, preferences and media links, including query parameters, stay on your device. You can pause or clear history and disable personalized ranking in Settings. Opening or downloading a link contacts its host. Flow does not upload your files or run an analytics backend.
 
-Search, selected discovery topics, thumbnails, subscription feeds, public comments and embedded playback contact YouTube and Google. Your history and recommendation profile are stored locally. Exporting a library backup saves a copy of your subscriptions, playlists and saved items wherever you choose. Suggestions send partial searches as you type. In **Settings → History & privacy**, you can turn off suggestions, pause search history or clear past searches. Their [terms](https://www.youtube.com/t/terms) and [privacy policy](https://policies.google.com/privacy) apply.
+Search, selected artists, discovery topics, thumbnails, subscription feeds, public comments and embedded playback contact YouTube and Google. Your history and recommendation profile are stored locally. Exporting a library backup saves a copy of your subscriptions, playlists and saved items wherever you choose. Suggestions send partial searches as you type. In **Settings → History & privacy**, you can turn off suggestions, pause search history or clear past searches. Their [terms](https://www.youtube.com/t/terms) and [privacy policy](https://policies.google.com/privacy) apply.
 
 SponsorBlock and DeArrow are off by default. SponsorBlock sends the first four characters of a hash of the playing video’s ID to `sponsor.ajay.app`. DeArrow sends video IDs for visible items to its branding and thumbnail services.
 
