@@ -1,0 +1,30 @@
+const assert = require('node:assert/strict')
+
+module.exports = function(flowNeuro) {
+  const now = 1766570400
+  const item = (id, title, channel = id) => ({ id, title, channel, channelID: channel, published: now - 7200 })
+  const rank = (candidates, extra) => JSON.parse(flowNeuro(JSON.stringify({
+    now, hour: 10, candidates, history: [], saved: [], following: [], ...extra
+  })))
+  const food = item('one', 'How to bake the perfect sourdough bread', 'Kitchen')
+  const stars = item('two', 'Deep space telescope astronomy and Saturn', 'Observatory')
+  const moon = item('three', 'Astronomy moon photography science', 'Observatory')
+  const history = Array.from({ length: 8 }, (_, i) => ({
+    ...item('play-' + i, 'Telescope astronomy space photography ' + i, 'Stargazer'),
+    duration: 1200, fraction: 0.95, played: now - 3600 * i
+  }))
+  assert.deepEqual(rank([]), [])
+  assert.deepEqual(rank([food, food, stars], { history: [stars] }), ['one'])
+  assert.deepEqual(rank([stars], { history: [stars] }), [])
+  assert.deepEqual(rank([{ id: 'minimal', title: "Lisa's world", channel: '' }]), ['minimal'])
+  const fresh = rank([food, stars])
+  assert.equal(rank([food, stars], { history })[0], stars.id)
+  assert.deepEqual(rank([food, stars]), fresh, 'Profile must reset when history is cleared')
+  assert.equal(rank([food, stars], { following: [stars.channelID] })[0], stars.id)
+  assert.equal(rank([food, stars], { saved: [moon] })[0], stars.id)
+  assert.equal(rank([{ ...stars, published: now - 366 * 86400 }, food])[0], food.id)
+  assert.deepEqual(rank([stars, { ...stars, id: 'clone' }, food]), ['two', 'one'])
+  assert.deepEqual(rank([stars, moon, food], { history }).slice(0, 2), ['two', 'one'])
+  const words = [item('cn', '中國美食和火鍋'), item('jp', '日本語の勉強'), item('hi', 'भारतीय संगीत')]
+  assert.deepEqual(rank(words, { history }).sort(), ['cn', 'hi', 'jp'])
+}

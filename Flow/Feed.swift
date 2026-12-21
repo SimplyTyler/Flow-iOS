@@ -2,29 +2,77 @@ import SwiftUI
 
 struct HomeScreen: View {
     @EnvironmentObject private var library: Library
+    @Environment(\.flowColors) private var colors
+    let music: Bool
     let openSettings: () -> Void
     let search: () -> Void
-    @State private var music = false
+    @State private var selection = ""
+
+    private static let topics: [FlowTopic] = {
+        guard let data = AndroidFlow.call("flowTopics", input: "") else { return [] }
+        return (try? JSONDecoder().decode([FlowTopic].self, from: data)) ?? []
+    }()
+
+    private var items: [Video] {
+        if music { return library.music }
+        if selection == "latest" { return library.videos(from: library.sources) }
+        guard let topic = Self.topics.first(where: { $0.id == selection }) else { return library.recommendations }
+        return library.recommendations.filter(topic.matches)
+    }
+
+    private func chip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.medium)).lineLimit(1)
+                .padding(.vertical, 9).padding(.horizontal, 15)
+                .foregroundColor(active ? colors.background : colors.label)
+                .background(active ? colors.label : colors.surface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if music && library.data.personalize {
+                    ForEach(MusicSurface.allCases) { item in
+                        chip(item.title, active: library.surface == item) { library.surface = item }
+                    }
+                } else if !music {
+                    chip(library.data.personalize ? "For you" : "All", active: selection.isEmpty) { selection = "" }
+                    if library.data.personalize {
+                        chip("Latest", active: selection == "latest") { selection = "latest" }
+                    }
+                    ForEach(Self.topics) { topic in
+                        chip(topic.name, active: selection == topic.id) { selection = topic.id }
+                    }
+                } else {
+                    Text("Latest music").font(.headline)
+                }
+            }
+        }
+    }
 
     var body: some View {
-        let items = music ? library.videos(from: Catalog.music) : library.recommendations
+        let videos = items
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 16) {
-                    Image(systemName: "waveform").font(.title.weight(.bold)).foregroundColor(.flow)
-                    Text("Flow").font(.system(.largeTitle, design: .rounded).weight(.bold))
+                    Image("FlowLogo").resizable().scaledToFit().frame(width: 36, height: 36).accessibilityHidden(true)
+                    Text(music ? "Music" : "Flow").font(.system(.title, design: .rounded).weight(.bold))
                     Spacer()
                     Button(action: search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search")
-                    Button(action: openSettings) { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Settings")
+                    Button(action: openSettings) { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
                 }
                 .font(.title3.weight(.semibold))
-                Picker("Feed", selection: $music) {
-                    Text(library.data.personalize ? "For you" : "Latest").tag(false)
-                    Text("Music").tag(true)
+                .tint(colors.label)
+                filters
+                if library.rankingUnavailable {
+                    Text("Some recommendations are unavailable. Recent uploads are shown instead.")
+                        .font(.caption).foregroundColor(colors.subtle)
                 }
-                .pickerStyle(.segmented)
 
-                if !music && library.data.recordHistory {
+                if !music && selection.isEmpty && library.data.recordHistory {
                     let resume = library.data.history.filter { library.data.positions[$0.id] != nil }
                     if !resume.isEmpty {
                         Text("Continue watching").font(.headline)
@@ -45,18 +93,21 @@ struct HomeScreen: View {
                     }
                 }
 
-                if let top = items.first {
-                    Spotlight(video: top)
+                if let top = videos.first {
+                    Spotlight(video: top, asMusic: music)
                     HStack {
-                        Text(music ? "More music" : "More to explore").font(.title2.bold())
+                        if videos.count > 1 { Text(music ? "More music" : "More to explore").font(.title2.bold()) }
                         Spacer()
                         if library.refreshing { ProgressView() }
                     }
-                    ForEach(items.dropFirst()) { video in
-                        VideoRow(video: video)
+                    ForEach(videos.dropFirst()) { video in
+                        VideoRow(video: video, asMusic: music)
                     }
                 } else if library.refreshing {
                     ProgressView("Loading YouTube feeds…").frame(maxWidth: .infinity).padding(.vertical, 70)
+                } else if music && library.data.personalize && library.surface.usesHistory {
+                    EmptyPanel(icon: "music.note", title: "Start your mix", detail: "Listen to a few tracks with watch history enabled to fill this mix.")
+                    Button("Find music", action: search).buttonStyle(.bordered)
                 } else {
                     EmptyPanel(icon: "rectangle.stack", title: "No new uploads", detail: "Refresh your feeds or search YouTube for a video.")
                     Button("Search YouTube", action: search).buttonStyle(.bordered)
@@ -70,6 +121,9 @@ struct HomeScreen: View {
             .frame(maxWidth: 760)
             .frame(maxWidth: .infinity)
         }
+        .background(colors.background.ignoresSafeArea())
+        .foregroundColor(colors.label)
+        .onChange(of: library.data.personalize) { _ in selection = "" }
         .refreshable { await library.refresh() }
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -78,21 +132,44 @@ struct HomeScreen: View {
 struct Thumbnail: View {
     @EnvironmentObject private var library: Library
     let video: Video
+    var branding: FlowBranding? = nil
+
+    private var placeholder: some View {
+        Image(systemName: "play.rectangle").foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var art: some View {
+        if let url = branding?.thumbnailUrl {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image): image.resizable().scaledToFill()
+                case .failure: fallback
+                default: placeholder
+                }
+            }
+        } else {
+            fallback
+        }
+    }
+
+    private var fallback: some View {
+        let url = branding?.youTubeFrames == true
+            ? video.thumbnail.deletingLastPathComponent().appendingPathComponent("hq2.jpg")
+            : video.thumbnail
+        return AsyncImage(url: url) { image in
+            image.resizable().scaledToFill()
+        } placeholder: { placeholder }
+    }
+
     var body: some View {
         Color(uiColor: .secondarySystemFill)
             .aspectRatio(16 / 9, contentMode: .fit)
-            .overlay {
-                AsyncImage(url: video.thumbnail) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Image(systemName: "play.rectangle").foregroundStyle(.secondary)
-                }
-                .allowsHitTesting(false)
-            }
+            .overlay { art.allowsHitTesting(false) }
             .clipped()
             .overlay(alignment: .bottom) {
                 if library.data.recordHistory, let point = library.data.positions[video.id] {
-                    ProgressView(value: point.fraction).tint(.mint).background(.black.opacity(0.5))
+                    ProgressView(value: point.fraction).background(.black.opacity(0.5))
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -102,26 +179,34 @@ struct Thumbnail: View {
 
 struct Spotlight: View {
     @EnvironmentObject private var library: Library
+    @Environment(\.flowColors) private var colors
     let video: Video
+    var asMusic = false
 
     var body: some View {
+        BrandedVideo(video: video) { title, branding in
+            content(title: title, branding: branding)
+        }
+    }
+
+    private func content(title: String, branding: FlowBranding?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button { library.play(video) } label: {
-                Thumbnail(video: video)
+            Button { library.play(video, asMusic: asMusic) } label: {
+                Thumbnail(video: video, branding: branding)
                     .overlay(alignment: .bottomLeading) {
                         Image(systemName: "play.fill").font(.title3)
-                            .foregroundColor(.black)
+                            .foregroundColor(colors.onPrimary)
                             .frame(width: 46, height: 46)
-                            .background(.mint, in: Circle())
+                            .background(colors.primary, in: Circle())
                             .padding(14)
                     }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Play \(video.title)")
+            .accessibilityLabel("Play \(title)")
             HStack(alignment: .top) {
-                Button { library.play(video) } label: {
+                Button { library.play(video, asMusic: asMusic) } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(video.title).font(.title3.bold()).lineLimit(3).multilineTextAlignment(.leading)
+                        Text(title).font(.title3.bold()).lineLimit(3).multilineTextAlignment(.leading)
                         Credit(video: video)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,13 +237,20 @@ struct Credit: View {
 struct VideoRow: View {
     @EnvironmentObject private var library: Library
     let video: Video
+    var asMusic = false
     var body: some View {
+        BrandedVideo(video: video) { title, branding in
+            content(title: title, branding: branding)
+        }
+    }
+
+    private func content(title: String, branding: FlowBranding?) -> some View {
         HStack(spacing: 4) {
-            Button { library.play(video) } label: {
+            Button { library.play(video, asMusic: asMusic) } label: {
                 HStack(spacing: 12) {
-                    Thumbnail(video: video).frame(width: 112)
+                    Thumbnail(video: video, branding: branding).frame(width: 112)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading)
+                        Text(title).font(.subheadline.weight(.semibold)).lineLimit(3).multilineTextAlignment(.leading)
                         Credit(video: video)
                     }
                     Spacer(minLength: 0)
@@ -182,6 +274,7 @@ struct VideoMenu: View {
             Button { library.toggleQueue(video) } label: {
                 Label(library.isQueued(video) ? "Remove from queue" : "Add to queue", systemImage: "text.badge.plus")
             }
+            PlaylistButton(video: video)
             if let id = video.channelID {
                 let channel = Channel(id: id, name: video.channel)
                 Button { library.toggleFollow(channel) } label: {
@@ -204,7 +297,7 @@ struct EmptyPanel: View {
     let detail: String
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: icon).font(.largeTitle).foregroundColor(.flow)
+            Image(systemName: icon).font(.largeTitle).foregroundStyle(.tint)
             Text(title).font(.title3.bold())
             Text(detail).font(.subheadline).foregroundStyle(.secondary)
         }

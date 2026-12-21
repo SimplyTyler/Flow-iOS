@@ -11,7 +11,6 @@ enum CoreTests {
         checkLinks()
         try checkMetadata()
         try checkFeed()
-        checkRecommendations()
         try checkLibrary()
         print("Flow core tests passed.")
     }
@@ -134,22 +133,5 @@ enum CoreTests {
         for invalid in ["<html/>", "<feed>", xml.replacingOccurrences(of: "</feed>", with: "")] {
             precondition((try? ChannelFeed.decode(Data(invalid.utf8), for: channelID)) == nil)
         }
-    }
-
-    private static func checkRecommendations() {
-        let watched = Video(id: "w", title: "Forest birds", channel: "Nature", channelID: channelID)
-        let saved = Video(id: "s", title: "Garden habitats", channel: "Gardens")
-        let first = Video(id: "a", title: "Forest birds", channel: "Renamed", channelID: channelID)
-        let next = Video(id: "b", title: "Forest", channel: "Renamed", channelID: channelID)
-        let topic = Video(id: "c", title: "GARDEN tools", channel: "DIY")
-        let other = Video(id: "d", title: "Cooking", channel: "Chef", published: Date())
-        let old = Video(id: "e", title: "Markets", channel: "News", published: Date.distantPast)
-        let pool = [watched, other, next, first, first, topic, old]
-        let ranked = Discovery.recommend(pool, history: [watched], saved: [saved], limit: 10)
-        precondition(ranked == [first, topic, other, old, next])
-        precondition(Discovery.recommend([old, other], history: [], saved: [], limit: 1) == [other])
-        precondition(Discovery.recommend([watched], history: [watched], saved: [], limit: 8).isEmpty)
-        precondition(Discovery.recommend(pool, history: [], saved: [], limit: -1).isEmpty)
-        precondition(Discovery.recommend([], history: [], saved: [], limit: 3).isEmpty)
     }
 }

@@ -5,6 +5,8 @@ import WebKit
 struct YouTubePlayer: View {
     let videoID: String
     let start: Double
+    let segments: [Community.Segment]
+    let controls: SponsorControls
     let onProgress: (Double, Double) -> Void
     let onEnded: () -> Void
     let onError: (String?) -> Void
@@ -55,6 +57,7 @@ private struct PlayerWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.player = player
+        context.coordinator.updateSegments(in: webView)
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -87,10 +90,38 @@ private struct PlayerWebView: UIViewRepresentable {
               window.webkit.messageHandlers.playerEvent.postMessage({type, ...data});
             let timer;
             let started = false;
+            let segmentTimer, playing, autoMuted = false, monitor = false;
+            function releaseMute() {
+              if (autoMuted && playing) playing.unMute();
+              autoMuted = false;
+            }
+            function enableSegments(enabled) {
+              clearInterval(segmentTimer);
+              monitor = enabled;
+              if (!enabled) releaseMute();
+              if (!enabled || !playing) return;
+              const tick = () => send('position', {seconds: playing.getCurrentTime()});
+              tick();
+              segmentTimer = setInterval(tick, 250);
+            }
+            function applyDecision(from, target, mute) {
+              if (!monitor || !playing || playing.getPlayerState() !== YT.PlayerState.PLAYING) return;
+              if (Math.abs(playing.getCurrentTime() - from) > 0.9) return;
+              if (!mute) releaseMute();
+              else if (!playing.isMuted()) { playing.mute(); autoMuted = true; }
+              if (target > from && target <= playing.getDuration()) playing.seekTo(target, true);
+            }
+            function skipManually(target) {
+              if (monitor && playing) applyDecision(playing.getCurrentTime(), target, false);
+            }
             const deadline = setTimeout(() => fail(0), 20000);
             function fail(code) {
               clearTimeout(deadline);
               clearInterval(timer);
+              clearInterval(segmentTimer);
+              releaseMute();
+              playing = null;
+              if (monitor) send('clearOffer');
               send('error', {code});
             }
             function onYouTubeIframeAPIReady() {
@@ -102,6 +133,10 @@ private struct PlayerWebView: UIViewRepresentable {
                 onError(event) { fail(event.data); },
                 onStateChange({target, data}) {
                   clearInterval(timer);
+                  clearInterval(segmentTimer);
+                  releaseMute();
+                  playing = null;
+                  if (monitor) send('clearOffer');
                   // Following a suggestion in the iframe must not overwrite the original video.
                   const current = new URL(target.getVideoUrl(), document.baseURI).searchParams.get('v');
                   if (current && current !== '\(player.videoID)') return;
@@ -110,8 +145,10 @@ private struct PlayerWebView: UIViewRepresentable {
                   });
                   if (data === YT.PlayerState.PLAYING) {
                     clearTimeout(deadline);
+                    playing = target;
                     started = true;
                     send('ready');
+                    enableSegments(monitor);
                     report();
                     timer = setInterval(report, 3000);
                   } else if (data === YT.PlayerState.PAUSED && started) {
@@ -134,9 +171,47 @@ private struct PlayerWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         var player: YouTubePlayer?
         private var acceptedDocument = false
+        private var ready = false
+        private var monitoring = false
+        private var previous = 0.0
+        private var handled: [String] = []
+        private var once: [String] = []
+        private let overrides = SponsorOptions.stored
+        private var offering = false
+        private var muted = false
 
         init(player: YouTubePlayer) {
             self.player = player
+        }
+
+        func updateSegments(in webView: WKWebView) {
+            let enabled = player?.segments.isEmpty == false
+            guard ready, enabled != monitoring else { return }
+            monitoring = enabled
+            handled.removeAll()
+            previous = 0
+            muted = false
+            webView.evaluateJavaScript("enableSegments(\(enabled))", completionHandler: nil)
+        }
+
+        private func check(_ time: Double, in webView: WKWebView) {
+            guard monitoring, let player, time.isFinite, time >= 0 else { return }
+            let rewound = time + 0.5 < previous
+            previous = time
+            guard muted || offering || (rewound && !handled.isEmpty) || player.segments.contains(where: {
+                $0.segment.count == 2 && $0.segment[0] <= time && time < $0.segment[1]
+            }) else { return }
+            let position = Community.Position(segments: player.segments, position: time, handled: handled,
+                                              once: once, overrides: overrides, rewound: rewound)
+            guard let decision = Community.decide(position) else { return }
+            handled = decision.handled
+            once = decision.once
+            offering = decision.manual != nil
+            player.controls.update(decision.manual, in: webView)
+            guard decision.target != nil || decision.mute != muted else { return }
+            muted = decision.mute
+            let target = decision.target ?? 0
+            webView.evaluateJavaScript("applyDecision(\(time), \(target), \(muted))", completionHandler: nil)
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -144,7 +219,17 @@ private struct PlayerWebView: UIViewRepresentable {
                   let data = message.body as? [String: Any], let type = data["type"] as? String else { return }
             switch type {
             case "ready":
+                ready = true
+                muted = false
+                if let webView = message.webView { updateSegments(in: webView) }
                 player.onError(nil)
+            case "position":
+                if let seconds = data["seconds"] as? Double, let webView = message.webView {
+                    check(seconds, in: webView)
+                }
+            case "clearOffer":
+                offering = false
+                if let webView = message.webView { player.controls.update(nil, in: webView) }
             case "progress":
                 guard let seconds = data["seconds"] as? Double, seconds.isFinite, seconds >= 0,
                       let duration = data["duration"] as? Double, duration.isFinite, duration >= 0 else { return }

@@ -6,6 +6,8 @@ on:
     paths:
       - 'Flow/**'
       - 'Flow.xcodeproj/**'
+      - 'Port/**'
+      - 'Vendor/Flow'
       - 'Tests/**'
       - 'scripts/**'
       - '.github/workflows/ios.yml'
@@ -21,18 +23,26 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: macos-15-intel
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          submodules: true
+      - name: Compile and test the pinned Flow Android Client
+        run: |
+          python3 scripts/port.py
+          xcrun swiftc -swift-version 5 Flow/Core/*.swift Flow/AndroidFlow.swift Tests/BridgeTests.swift -o build/BridgeTests
+          build/BridgeTests
       - name: Test feeds, links, recommendations and library
         run: |
           xcodebuild -version
           mkdir -p build
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/CoreTests.swift -o build/CoreTests
           build/CoreTests
+          xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/PlaylistTests.swift -o build/PlaylistTests
+          build/PlaylistTests
       - name: Check packaging and SideStore metadata
         run: python3 -B -m unittest discover -s Tests -p 'test_*.py' -v
       - name: Build iPhone and iPad app
@@ -43,7 +53,8 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build \
             2>&1 | tee build/compile.log || { grep -A 4 'error:' build/compile.log || true; exit 1; }
-          xcrun lipo -verify_arch arm64 build/Flow.app/Flow
+          xcrun lipo build/Flow.app/Flow -verify_arch arm64
+          cmp Flow/AndroidFlow.txt build/Flow.app/AndroidFlow.txt
       - name: Prepare and verify SideStore files
         run: |
           python3 scripts/package.py build/Flow.app dist --repo "$GITHUB_REPOSITORY"
@@ -60,7 +71,9 @@ jobs:
             exit 0
           fi
           feed="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/source.json"
-          gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS \
+          cp LICENSE dist/LICENSE.txt
+          python3 scripts/source_archive.py
+          gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS dist/LICENSE.txt dist/Flow-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flow $version" \
-            --notes "Independent preview for iPhone and iPad, iOS 16 or newer. Add $feed to SideStore or install Flow.ipa from Files. See the README for features, privacy and known limitations."
+            --notes "Partial iOS 16+ port based on the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. This community build includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files. See the README for working features, privacy and limitations."
           echo "SideStore source $feed" >> "$GITHUB_STEP_SUMMARY"

@@ -4,7 +4,7 @@ struct SearchScreen: View {
     @EnvironmentObject private var library: Library
     @Binding var request: SearchRequest?
     @State private var text = ""
-    @State private var music = false
+    @Binding var music: Bool
     @FocusState private var editing: Bool
 
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -46,7 +46,7 @@ struct SearchScreen: View {
                         }
                     }
                     if !query.contains("/"), let id = YouTube.videoID(query) {
-                        Button("Open as a video ID") { library.openVideo(id) }
+                        Button("Open as a video ID") { library.openVideo(id, asMusic: music) }
                     }
                 }
             } footer: {
@@ -61,7 +61,7 @@ struct SearchScreen: View {
             } else {
                 Section("On this device") {
                     if matches.isEmpty { Text("No local matches").foregroundStyle(.secondary) }
-                    ForEach(matches) { video in VideoRow(video: video) }
+                    ForEach(matches) { video in VideoRow(video: video, asMusic: music) }
                 }
             }
         }
@@ -73,7 +73,7 @@ struct SearchScreen: View {
         guard !query.isEmpty, !library.loadingLink else { return }
         editing = false
         if query.contains("/"), let id = YouTube.videoID(query) {
-            library.openVideo(id)
+            library.openVideo(id, asMusic: music || URL(string: query)?.host == "music.youtube.com")
         } else {
             request = SearchRequest(query: query, music: music)
         }
@@ -82,6 +82,7 @@ struct SearchScreen: View {
 
 struct ChannelLink: View {
     @EnvironmentObject private var library: Library
+    @Environment(\.flowColors) private var colors
     let channel: Channel
     var body: some View {
         NavigationLink {
@@ -95,7 +96,7 @@ struct ChannelLink: View {
                         if library.refreshing { ProgressView() }
                         else { Button("Refresh feed") { Task { await library.refresh() } } }
                     }
-                    ForEach(videos) { video in VideoRow(video: video) }
+                    ForEach(videos) { video in VideoRow(video: video, asMusic: Catalog.music.contains(channel)) }
                 }
             }
             .refreshable { await library.refresh() }
@@ -103,12 +104,12 @@ struct ChannelLink: View {
             .navigationBarTitleDisplayMode(.inline)
         } label: {
             HStack(spacing: 12) {
-                Text(String(channel.name.prefix(1))).font(.headline).foregroundColor(.flow)
-                    .frame(width: 34, height: 34).background(Color.flow.opacity(0.14), in: Circle())
+                Text(String(channel.name.prefix(1))).font(.headline).foregroundColor(colors.primary)
+                    .frame(width: 34, height: 34).background(colors.primary.opacity(0.14), in: Circle())
                 Text(channel.name).lineLimit(1)
                 Spacer()
                 if library.follows(channel) {
-                    Image(systemName: "checkmark").foregroundColor(.flow).accessibilityLabel("Following")
+                    Image(systemName: "checkmark").foregroundColor(colors.primary).accessibilityLabel("Following")
                 }
             }
         }
@@ -182,6 +183,7 @@ struct LibraryScreen: View {
                 Text("Saved").tag(0)
                 Text("Queue").tag(1)
                 Text("History").tag(2)
+                Text("Playlists").tag(3)
             }
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
@@ -202,7 +204,7 @@ struct LibraryScreen: View {
                 ForEach(library.data.queue) { video in VideoRow(video: video) }
                     .onMove { library.data.queue.move(fromOffsets: $0, toOffset: $1) }
                     .onDelete { library.data.queue.remove(atOffsets: $0) }
-            } else {
+            } else if page == 2 {
                 if !library.data.recordHistory { Text("Watch history is paused.").foregroundStyle(.secondary) }
                 if library.data.history.isEmpty {
                     EmptyPanel(icon: "clock", title: "No watch history", detail: "Videos appear here once playback starts.")
@@ -211,13 +213,20 @@ struct LibraryScreen: View {
                     .onDelete { indices in
                         for index in indices {
                             let id = library.data.history[index].id
-                            library.data.positions.removeValue(forKey: id)
+                            library.data.removeProgress(id)
                         }
                         library.data.history.remove(atOffsets: indices)
                     }
+            } else {
+                PlaylistRows()
             }
         }
         .navigationTitle("Library")
-        .toolbar { if page == 1 && !library.data.queue.isEmpty { EditButton() } }
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if page == 1 && !library.data.queue.isEmpty { EditButton() }
+                LibraryImportMenu(page: $page)
+            }
+        }
     }
 }

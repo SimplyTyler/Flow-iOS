@@ -6,6 +6,9 @@ struct WatchScreen: View {
     @State private var error: String?
     @State private var generation = 0
     @State private var finished = false
+    @AppStorage("sponsorBlock") private var sponsorBlock = false
+    @StateObject private var controls = SponsorControls()
+    @State private var loaded: (id: String, segments: [Community.Segment])?
     let video: Video
 
     var body: some View {
@@ -16,9 +19,11 @@ struct WatchScreen: View {
                         YouTubePlayer(
                             videoID: video.id,
                             start: library.data.recordHistory ? library.data.positions[video.id]?.seconds ?? 0 : 0,
+                            segments: sponsorBlock && loaded?.id == video.id ? loaded?.segments ?? [] : [],
+                            controls: controls,
                             onProgress: { seconds, duration in
                                 finished = false
-                                library.data.record(video, seconds: seconds, duration: duration)
+                                library.record(video, seconds: seconds, duration: duration)
                             },
                             onEnded: {
                                 if library.data.recordHistory { library.data.positions.removeValue(forKey: video.id) }
@@ -30,6 +35,12 @@ struct WatchScreen: View {
                         .frame(height: max(200, min(proxy.size.width, 760) * 9 / 16))
 
                         VStack(alignment: .leading, spacing: 14) {
+                            if sponsorBlock, let offer = controls.offer {
+                                Button(action: controls.skip) {
+                                    Label("Skip \(SponsorOptions.labels[offer.category] ?? offer.category)", systemImage: "forward.end.fill")
+                                }
+                                .buttonStyle(.bordered)
+                            }
                             if let error {
                                 Label(error, systemImage: "exclamationmark.circle")
                                     .font(.callout)
@@ -38,7 +49,12 @@ struct WatchScreen: View {
                                     generation += 1
                                 }
                             }
-                            Text(video.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                            BrandedVideo(video: video) { title, _ in
+                                Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                                if title != video.title {
+                                    DisclosureGroup("Original title") { Text(video.title) }.font(.caption)
+                                }
+                            }
                             HStack {
                                 Text(video.channel).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                                 Spacer()
@@ -54,6 +70,7 @@ struct WatchScreen: View {
                                           systemImage: library.isSaved(video) ? "bookmark.fill" : "bookmark")
                                 }
                                 ShareLink(item: video.url)
+                                PlaylistButton(video: video).labelStyle(.iconOnly)
                                 Spacer()
                                 Link("YouTube ↗", destination: video.url).accessibilityLabel("Open in YouTube")
                             }
@@ -80,6 +97,11 @@ struct WatchScreen: View {
             .navigationTitle("Now playing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+        }
+        .task(id: sponsorBlock ? video.id : "") {
+            guard sponsorBlock else { loaded = nil; return }
+            let result = await Community.segments(video.id)
+            if !Task.isCancelled { loaded = (video.id, result) }
         }
     }
 }

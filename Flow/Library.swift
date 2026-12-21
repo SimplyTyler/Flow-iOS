@@ -18,7 +18,13 @@ enum Catalog {
 @MainActor
 final class Library: ObservableObject {
     @Published var data: CollectionState {
-        didSet { save() }
+        didSet {
+            save()
+            if data.personalize != oldValue.personalize || data.saved != oldValue.saved ||
+                data.following != oldValue.following || data.history != oldValue.history {
+                scheduleRanking()
+            }
+        }
     }
     @Published private(set) var feeds = [String: [Video]]()
     @Published private(set) var refreshing = false
@@ -26,6 +32,15 @@ final class Library: ObservableObject {
     @Published var current: Video?
     @Published var issue: String?
     @Published var loadingLink = false
+    @Published var surface: MusicSurface = .quick {
+        didSet { scheduleRanking() }
+    }
+    @Published private(set) var recommendations = [Video]()
+    @Published private(set) var music = [Video]()
+    @Published private(set) var rankingUnavailable = false
+    private let ranker = FlowRanker()
+    private var rankTask: Task<Void, Never>?
+    private var isMusicSelection = false
 
     private let file: URL
     private var linkTask: Task<Void, Never>?
@@ -80,10 +95,28 @@ final class Library: ObservableObject {
             .sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
     }
 
-    var recommendations: [Video] {
-        let videos = videos(from: sources)
-        guard data.personalize else { return videos }
-        return Discovery.recommend(videos, history: data.history, saved: data.saved, limit: 60)
+    func scheduleRanking() {
+        rankTask?.cancel()
+        let home = videos(from: sources)
+        let tracks = videos(from: Catalog.music)
+        rankingUnavailable = false
+        guard data.personalize else {
+            recommendations = home
+            music = tracks
+            return
+        }
+        let snapshot = data
+        let selected = surface
+        rankTask = Task { [weak self, ranker] in
+            do { try await Task.sleep(nanoseconds: 120_000_000) } catch { return }
+            let main = await ranker.rank(home, using: snapshot)
+            guard !Task.isCancelled else { return }
+            self?.recommendations = main ?? home
+            let mix = await ranker.rank(tracks, using: snapshot, music: selected)
+            guard !Task.isCancelled else { return }
+            self?.music = mix ?? tracks
+            self?.rankingUnavailable = main == nil || mix == nil
+        }
     }
 
     func refresh() async {
@@ -91,7 +124,12 @@ final class Library: ObservableObject {
         refreshID = request
         refreshing = true
         failed.removeAll()
-        defer { if refreshID == request { refreshing = false } }
+        defer {
+            if refreshID == request {
+                refreshing = false
+                scheduleRanking()
+            }
+        }
         let channels = sources
         // Limit fan-out for very large libraries. Keep the last successful response on failure.
         for offset in stride(from: 0, to: channels.count, by: 5) {
@@ -105,6 +143,7 @@ final class Library: ObservableObject {
                     if let videos = result { feeds[id] = videos } else { failed.insert(id) }
                 }
             }
+            if offset == 0, request == refreshID, recommendations.isEmpty { scheduleRanking() }
         }
     }
 
@@ -135,6 +174,7 @@ final class Library: ObservableObject {
             failed.remove(id)
             let channel = Channel(id: id, name: first.channel)
             if !follows(channel) { data.following.append(channel) }
+            scheduleRanking()
         } catch { issue = error.localizedDescription }
     }
 
@@ -150,18 +190,28 @@ final class Library: ObservableObject {
         else { data.queue.append(video) }
     }
 
-    func play(_ video: Video) {
+    func play(_ video: Video, asMusic: Bool = false) {
         linkTask?.cancel()
         loadingLink = false
         data.queue.removeAll { $0.id == video.id }
+        isMusicSelection = asMusic
         current = video
     }
 
-    func openVideo(_ id: String) {
+    func record(_ video: Video, seconds: Double, duration: Double) {
+        guard data.recordHistory else { return }
+        if isMusicSelection {
+            if data.musicIDs == nil { data.musicIDs = [] }
+            if data.musicIDs?.contains(video.id) == false { data.musicIDs?.insert(video.id) }
+        }
+        data.record(video, seconds: seconds, duration: duration)
+    }
+
+    func openVideo(_ id: String, asMusic: Bool = false) {
         linkTask?.cancel()
         let known = data.saved + data.history + data.queue + feeds.values.flatMap { $0 }
         if let match = known.first(where: { $0.id == id }) {
-            play(match)
+            play(match, asMusic: asMusic)
             return
         }
         loadingLink = true
@@ -169,12 +219,14 @@ final class Library: ObservableObject {
             let result = try? await YouTube.metadata(for: id)
             guard !Task.isCancelled else { return }
             // oEmbed can fail independently of the player. Keep the watch link usable.
-            play(result ?? Video(id: id, title: "YouTube video", channel: "YouTube"))
+            play(result ?? Video(id: id, title: "YouTube video", channel: "YouTube"), asMusic: asMusic)
         }
     }
 
     func clearHistory() {
         data.history.removeAll()
         data.positions.removeAll()
+        data.events = nil
+        data.musicIDs = nil
     }
 }

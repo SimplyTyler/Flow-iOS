@@ -1,60 +1,51 @@
 # Flow for iOS
 
-A SwiftUI video library for iPhone and iPad, inspired by [Flow for Android](https://github.com/Flow-Tube/Flow). This independent project was written from scratch. It is unaffiliated with Flow-Tube, YouTube and Google. No third-party app binaries or SDKs are included.
+An independent, partial port of the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev for iPhone and iPad running iOS 16 or later. This is a community build from SimplyTyler. Flow-Tube has not published or endorsed this release.
 
 ## Install with SideStore
 
-If SideStore is already set up, scan this code with your iPhone or iPad to add the source.
+In SideStore, open **Browse → Sources → +**, paste the source URL below and add the source. Find **Flow** in Browse and tap **Free**. SideStore signs the app on your device. If you're viewing this on another screen, scan the QR code with your iPhone to open the source.
 
-![Add Flow to SideStore](Artwork/SideStore.png)
-
-To add it manually, follow these steps.
-
-1. On an iPhone or iPad running iOS 16 or newer, finish [SideStore setup](https://docs.sidestore.io/docs/installation/install).
-2. Open **Sources** in SideStore and add the following URL. In versions with a Browse tab, open Sources from Browse.
-
-   ```text
-   https://github.com/SimplyTyler/Flow-iOS/releases/latest/download/source.json
-   ```
-
-3. Select **Flow** from the source and install. SideStore signs the app on your device. Keep the source to receive new builds. Certificate refreshes are separate from version updates.
-
-For a manual install, download [Flow.ipa](https://github.com/SimplyTyler/Flow-iOS/releases/latest/download/Flow.ipa) in Safari. In SideStore open **My Apps → +**, then choose the file. The [release page](https://github.com/SimplyTyler/Flow-iOS/releases/latest) includes SHA-256 checksums.
-
-## First preview
-
-- **Home** displays new uploads from eight starter channels and your follows. The Music tab on Home draws from KEXP, Lofi Girl and Trap Nation. Pull down to refresh.
-- **Search** filters your library and loaded feeds as you type. Submit a query to open YouTube or YouTube Music search. Tap a result or paste a video, Shorts or music link directly. YouTube may require consent or limit web playback. If a link won't play embedded, open it in YouTube.
-- **Following** lists channel uploads by date. Follow from a video menu or add a channel ID starting with `UC`. A channel's `@handle` alone does not supply a feed ID.
-- **Library** keeps saved links, a reorderable queue and up to 200 watched videos. Playback starts with a tap. After a video ends, choose **Continue queue** to open the next item.
-- **Settings** lets you pause history, clear watch progress, turn off personalized sorting and choose a light or dark appearance.
-
-This preview uses YouTube’s [official embedded player](https://developers.google.com/youtube/iframe_api_reference). Ads, sign-in prompts and embedding restrictions can apply. It does not implement offline downloads, background audio, ad blocking, SponsorBlock or Android's FlowNeuro engine.
-
-## Data use
-
-Flow ranks new uploads locally using the titles and channels of watched and saved videos, recency and channel diversity. Disabling personalization switches Home to chronological order. The library is stored in the app's Application Support directory and excluded from backup. Deleting the app removes that file. Flow has no analytics service.
-
-Feeds, titles, artwork, searches and playback still make network requests to YouTube and Google, which can receive your IP address, queries and the channels or videos requested. The embedded search and player use temporary WebKit storage. External browsers and the YouTube app have their own history and account settings. See the [YouTube Terms of Service](https://www.youtube.com/t/terms) and [Google Privacy Policy](https://policies.google.com/privacy).
-
-## Build
-
-Open `Flow.xcodeproj` in Xcode 16 or newer. The Flow scheme has no external packages. For a local device build on macOS, run these commands from the repository root.
-
-```sh
-mkdir -p build
-xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/CoreTests.swift -o build/CoreTests
-build/CoreTests
-python3 -B -m unittest discover -s Tests -p 'test_*.py'
-xcodebuild -project Flow.xcodeproj -scheme Flow -configuration Release \
-  -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build/DerivedData" \
-  CONFIGURATION_BUILD_DIR="$PWD/build" CODE_SIGNING_ALLOWED=NO \
-  CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
-python3 scripts/package.py build/Flow.app dist --repo SimplyTyler/Flow-iOS
+```text
+https://github.com/SimplyTyler/Flow-iOS/releases/latest/download/source.json
 ```
 
-The [GitHub Actions workflow](.github/workflows/ios.yml) tests and builds on macOS when the app, project, scripts, tests or workflow change on main. It publishes an unsigned IPA, source JSON, icon and checksums for each new marketing version. Increment `MARKETING_VERSION` in both project configurations to publish an update. Keep the bundle ID stable so SideStore recognizes the app.
+<img src="Artwork/SideStore.png" alt="Add this source to SideStore" width="200">
 
-## Device checks
+The source and [unsigned IPA](https://github.com/SimplyTyler/Flow-iOS/releases/latest/download/Flow.ipa) become available when the first [release build](https://github.com/SimplyTyler/Flow-iOS/actions/workflows/ios.yml) passes. For manual installation, download the IPA to Files and use **My Apps → +** in SideStore. See [SideStore documentation](https://docs.sidestore.io/) for initial setup.
 
-Verify first launch, a video link and a search result, embedding failure and the YouTube fallback, saving, queue reordering and resume after relaunch, history off, and following a channel. Run these checks on the target device before relying on a preview.
+## What runs on iOS
+
+The build checks out [Flow-Tube/Flow at e3c0725](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596) under `Vendor/Flow`. The [port adapters](Port) compile selected Kotlin sources from that checkout into an offline JavaScriptCore module using Kotlin/JS. No third-party iOS port or prebuilt IPA is used.
+
+- **Home** ranks public uploads from followed channels and a starter selection with FlowNeuro. Explore Flow's topics, switch to Latest or resume a video.
+- **Music** uses MusicBrain for Quick picks, Discover, Radio, On repeat and Daily mix. New tracks come from a small starter catalog. History powers personalized mixes.
+- **Search** filters your library, opens YouTube or YouTube Music search, and accepts YouTube video links. Follow a channel by its UC ID or channel link.
+- **Library** supports saved videos, queue, history, playlists and single-file imports. Choose the import button in Library for Flow playlist JSON or NewPipe subscription JSON. Watch later imports merge into Saved. Channels without a UC ID are skipped.
+- **Settings** offers Flow's 26 built-in palettes with light, dark and AMOLED variants. Optional SponsorBlock and DeArrow features use Flow's segment and branding logic.
+
+SwiftUI replaces Jetpack Compose. WebKit hosts the YouTube embedded player and web search. Public channel feeds and oEmbed supply metadata. Videos that prohibit embedding may require opening YouTube. This version lacks the Android media pipeline, downloads, background audio, account sync, native comments, a dedicated Shorts player and full Android recommendation inputs.
+
+## Privacy
+
+History, preferences and playlists stay on the device. You can pause history, clear it or disable personalized ranking in Settings. Search, thumbnails, feeds and playback contact YouTube and Google. Their [terms](https://www.youtube.com/t/terms) and [privacy policy](https://policies.google.com/privacy) apply.
+
+SponsorBlock and DeArrow are off by default. SponsorBlock sends a four-character prefix of the playing video's ID hash to sponsor.ajay.app. DeArrow sends video IDs for visible items to the branding and thumbnail services. The app has no analytics backend.
+
+## Build from source
+
+Use a Mac with Xcode 16 or later, Python 3.10+, JDK 21, Node.js 18+ and Git. Clone recursively or use the complete `Flow-source.zip` attached to a release. GitHub's automatic source archive omits submodules.
+
+```sh
+git clone --recurse-submodules https://github.com/SimplyTyler/Flow-iOS.git
+cd Flow-iOS
+python3 scripts/port.py
+python3 -B -m unittest discover -s Tests -p 'test_*.py'
+open Flow.xcodeproj
+```
+
+The port script downloads the pinned JetBrains Kotlin compiler, checks its SHA-256, prepares the Android files in a temporary directory, runs the module tests and generates `Flow/AndroidFlow.txt`. Run it again after changing Kotlin inputs. The [release workflow](.github/workflows/ios.yml) tests JavaScriptCore and the Swift library, builds an arm64 IPA and publishes the SideStore feed, icon, checksums and corresponding sources. Increase MARKETING_VERSION in both project configurations for a new release.
+
+## License and credits
+
+[Flow Android Client](https://github.com/Flow-Tube/Flow) © 2025–2026 Flow | A-EDev and contributors. This modified iOS distribution uses the original Flow artwork and is distributed under the [GNU General Public License v3](LICENSE). Original notices and third-party attributions are retained in the upstream checkout.

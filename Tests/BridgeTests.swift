@@ -1,0 +1,37 @@
+import Foundation
+
+@main
+enum BridgeTests {
+    static func main() throws {
+        let url = URL(fileURLWithPath: "Flow/AndroidFlow.txt")
+        guard let runtime = AndroidFlow(resource: url) else { fatalError("Failed to load Kotlin in JavaScriptCore") }
+        let sample = [Video(id: "12345678901", title: "Planets of the solar system", channel: "NASA")]
+        struct Batch: Encodable {
+            let candidates: [Video]
+            let following: [String] = []
+            let saved: [Video] = []
+            let history: [Video] = []
+            let now = Date().timeIntervalSince1970
+            let hour = 12
+        }
+        for name in ["flowNeuro", "flowMusic"] {
+            let bytes = runtime.invoke(name, input: Batch(candidates: sample))!
+            let ids = try JSONDecoder().decode([String].self, from: bytes)
+            precondition(ids == sample.map(\.id))
+        }
+        for (name, count) in [("flowThemes", 26), ("flowTopics", 10)] {
+            let bytes = runtime.invoke(name, input: "")!
+            let values = try JSONSerialization.jsonObject(with: bytes) as? [Any]
+            precondition(values?.count == count)
+        }
+        let options = runtime.invoke("flowSegments", input: [String: String]())!
+        let categories = try JSONSerialization.jsonObject(with: options) as? [String: Any]
+        precondition(categories?["categories"] != nil)
+        let branded = runtime.invoke("flowBranding", input: [
+            "videoID": sample[0].id, "payload": #"{"titles":[{"title":">Test","votes":1}]}"#
+        ])!
+        let result = try JSONSerialization.jsonObject(with: branded) as? [String: Any]
+        precondition(result?["title"] as? String == "Test")
+        print("Android Kotlin modules loaded in JavaScriptCore")
+    }
+}

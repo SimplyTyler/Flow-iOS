@@ -94,7 +94,8 @@ def make_source(info, repo, size):
         "developerName": repo.split("/")[0],
         "localizedDescription": (
             "Watch YouTube videos, follow channels and organize a personal queue. "
-            "Flow ranks new uploads on your device."
+            "This partial iOS port of the Flow Android Client by A-EDev ranks new uploads "
+            "with FlowNeuro and MusicBrain on your device. https://github.com/Flow-Tube/Flow"
         ),
         "category": "entertainment",
         "iconURL": f"{assets}/icon.png",

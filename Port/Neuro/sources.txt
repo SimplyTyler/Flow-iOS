@@ -1,0 +1,17 @@
+app/src/main/java/io/github/aedev/flow/data/model/Models.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/FlowNeuroEngine.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroModels.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroVectorMath.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroScoring.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroCategories.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroFormats.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroEvidence.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroTokenizer.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroChunker.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroKeySpec.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroLanguages.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroPhrases.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroSpecificity.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroText.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroTopicCatalog.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/RankTrace.kt
