@@ -71,9 +71,29 @@ struct SearchScreen: View {
     #if DEBUG && targetEnvironment(simulator)
     @MainActor private func runSearchTest() async {
         guard let phase = ProcessInfo.processInfo.environment["FLOW_SEARCH_TEST"],
-              ["video", "music"].contains(phase), music == (phase == "music") else { return }
+              ["video", "music", "player"].contains(phase), music == (phase == "music") else { return }
         try? await Task.sleep(nanoseconds: 500_000_000)
         guard !Task.isCancelled else { return }
+        if phase == "player" {
+            // The developer example in Google's IFrame API reference. This is an
+            // explicit, one-shot test. It never plays a user or catalog selection.
+            let id = "M7lc1UVf-VE"
+            let file = URL.documentsDirectory.appendingPathComponent("search-player.txt")
+            submit("https://www.youtube.com/watch?v=\(id)")
+            let deadline = Date().addingTimeInterval(42)
+            while Date() < deadline {
+                if library.current?.id == id, let point = library.data.positions[id],
+                   point.seconds >= 1, point.duration > point.seconds {
+                    let status = "PASS \(Int(point.seconds)) seconds, \(library.relatedVideos.count) related"
+                    try? status.write(to: file, atomically: true, encoding: .utf8)
+                    return
+                }
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            }
+            let status = "FAIL developer sample did not advance. \(library.relatedVideos.count) related"
+            try? status.write(to: file, atomically: true, encoding: .utf8)
+            return
+        }
         submit(music ? "Miles Davis" : "space exploration")
         let deadline = Date().addingTimeInterval(36)
         while search.loading && Date() < deadline {
