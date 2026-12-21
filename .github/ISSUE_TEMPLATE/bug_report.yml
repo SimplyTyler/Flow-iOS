@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a problem with Flow on iPhone or iPad, including SideStore installation and updates.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+      description: Describe what you expected and what happened instead. Remove personal details from screenshots and error messages.
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      placeholder: |
+        1. Open Library and choose Queue.
+        2. Tap Start queue.
+  - type: input
+    id: environment
+    attributes:
+      label: Device, OS and Flow version
+      description: Include the SideStore version if the problem is with installation or updates.
+      placeholder: iPhone 14, iOS 18.5, Flow 0.2.1
+  - type: dropdown
+    id: installation
+    attributes:
+      label: How did you install or try to install Flow?
+      options:
+        - SideStore source
+        - Manual IPA in SideStore
+        - Built from source
+        - Other or unsure

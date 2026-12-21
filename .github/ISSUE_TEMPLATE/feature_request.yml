@@ -1,0 +1,13 @@
+name: Feature request
+description: Suggest a new feature or an improvement to Flow for iOS.
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What would you like to do?
+      description: Tell us where you get stuck or what takes extra steps today.
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: How could Flow help?
+      description: Describe how you would use the feature. If it already exists in Flow for Android, a link or screenshot can help.
