@@ -27,8 +27,18 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           sudo chown "$(id -un)" /dev/kvm
           sdkmanager --install "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" >/dev/null
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name reference --device pixel_6 -k 'system-images;android-34;google_apis;x86_64'
+          if ! test -s "$ANDROID_AVD_HOME/reference.ini"; then
+            location="$(find "$HOME" "$RUNNER_TEMP" -name reference.ini -print -quit)"
+            export ANDROID_AVD_HOME="$(dirname "$location")"
+          fi
+          emulator -list-avds | grep -x reference
           emulator -avd reference -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 > emulator.log 2>&1 &
+          sleep 6
+          kill -0 $! || { tail -45 emulator.log; exit 1; }
           timeout 260 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done' || { tail -45 emulator.log; exit 1; }
           adb shell input keyevent 82
           adb shell cmd uimode night yes
