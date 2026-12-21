@@ -30,6 +30,7 @@ final class Library: ObservableObject {
     @Published private(set) var refreshing = false
     @Published private(set) var failed = Set<String>()
     @Published var current: Video?
+    var openCopy: ((Video) -> Bool)?
     @Published var issue: String?
     @Published var loadingLink = false
     @Published var surface: MusicSurface = .quick {
@@ -203,7 +204,7 @@ final class Library: ObservableObject {
         loadingLink = false
         data.queue.removeAll { $0.id == video.id }
         isMusicSelection = asMusic
-        current = video
+        current = openCopy?(video) == true ? nil : video
     }
 
     func record(_ video: Video, seconds: Double, duration: Double) {

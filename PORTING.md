@@ -6,7 +6,7 @@ This independent iOS port uses code and artwork from the **[Flow Android Client]
 
 ## Which files come from Flow?
 
-The build reads **36 Kotlin files** from the pinned repository. It compiles **17 unchanged** and adapts or extracts parts of **19**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
+The build reads **42 Kotlin files** from the pinned repository. It compiles **23 unchanged** and adapts or extracts parts of **19**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
 
 | Module | Unchanged Kotlin files | Adapted or excerpted Kotlin files |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ The build reads **36 Kotlin files** from the pinned repository. It compiles **17
 | [Theme](Port/Theme/sources.txt) | `FlowPalettes.kt` | `CustomTheme.kt`, `PaletteColors.kt`, `Theme.kt`, `ThemeCatalog.kt` |
 | [Library](Port/Library/sources.txt) | None | `NewPipeSubscriptionCodec.kt`, `PlaylistFile.kt` |
 | [Shorts](Port/Shorts/sources.txt) | `ShortsFeedOrdering.kt` | None |
+| [Playback](Port/Playback/sources.txt) | `BackgroundPlaybackPolicy.kt`, `MusicResumePolicy.kt`, `PlaybackResumePolicy.kt`, `PlayerSeekPolicy.kt`, `ResumeRewindPolicy.kt`, `PlaylistQueueOrder.kt` | None |
 
 ## What changes on iOS?
 
@@ -33,9 +34,17 @@ Android's database, impression tracking, co-watch relationships and random score
 
 ### Music
 
-[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 36 compiled inputs.
+[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 42 compiled inputs.
 
 Swift supplies tracks from the starter music feeds and identifies music history from the channel or how the track was opened. The adapter treats saves as favorite-artist signals. On repeat and Daily mix draw from the local history. A small library can leave either list empty.
+
+### Playback and offline storage
+
+[Playback](Port/Playback) supplies a Kotlin/JS equivalent of the Media3 time sentinel. The six original policy files govern background preference, resume and restart thresholds, seek bounds, optional rewind after a pause, shuffle and next-track decisions. Flow restarts songs under ten minutes and resumes longer tracks. The embedded player also uses the original resume thresholds for videos.
+
+[NativePlayback](Flow/Native/NativePlayback.swift) uses AVPlayer, AVAudioSession and iOS media commands. Native playback applies to imported files and direct media links supplied by the user. [MediaStore](Flow/Native/MediaStore.swift) uses URLSession background transfers, private staging files, AVFoundation validation and a local catalog. The design follows Android's DownloadSpace, DownloadStaging, DownloadValidator and LocalCopySource. These Android platform classes are references. Swift keeps a 50 MiB reserve and checks the response length and playable tracks before marking a download complete. It accepts silent video. HLS is streaming only.
+
+The Android YouTube stream resolver, Media3 playback service and segmented download pipeline do not run on iOS. The YouTube embed stays separate. See the [YouTube developer policies](https://developers.google.com/youtube/terms/developer-policies) for restrictions on offline storage and background playback.
 
 ### SponsorBlock and DeArrow
 
@@ -54,7 +63,7 @@ Both features are off by default. [Swift](Flow/Player/Community.swift) handles s
 ## Which parts are native to iOS?
 
 - [SwiftUI navigation](Flow/FlowApp.swift), [feeds](Flow/Feed.swift), [search](Flow/Browse.swift) and [library storage](Flow/Library.swift) use the [iOS data models](Flow/Core). The app keeps up to 200 distinct history entries in its local library.
-- [WebKit](Flow/Player) hosts YouTube search and the YouTube IFrame player. Playback remains subject to embedding restrictions, ads and sign-in requirements. Android's native player, offline downloads and background audio are outside this build.
+- [WebKit](Flow/Player) hosts YouTube search and the YouTube IFrame player. Playback remains subject to embedding restrictions, ads and sign-in requirements. [AVKit](Flow/Native) plays media provided separately by the user.
 - [The release workflow](.github/workflows/ios.yml) builds the iPhone and iPad app. [The packaging script](scripts/package.py) creates the unsigned IPA and the SideStore update feed. SideStore handles signing and installation. See the [installation guide](README.md#install-with-sidestore).
 
 ## How to check the source

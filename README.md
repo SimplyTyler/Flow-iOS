@@ -12,13 +12,23 @@ https://github.com/SimplyTyler/Flow-iOS/releases/latest/download/source.json
 
 <img src="Artwork/SideStore.png" alt="Add this source to SideStore" width="200">
 
-The source and [unsigned IPA](https://github.com/SimplyTyler/Flow-iOS/releases/latest/download/Flow.ipa) become available when the first [release build](https://github.com/SimplyTyler/Flow-iOS/actions/workflows/ios.yml) passes. For manual installation, download the IPA to Files and use **My Apps → +** in SideStore. See [SideStore documentation](https://docs.sidestore.io/) for initial setup.
+Already installed from this source? Refresh sources and check for Flow updates in SideStore. For manual installation, download the [unsigned IPA](https://github.com/SimplyTyler/Flow-iOS/releases/latest/download/Flow.ipa) to Files and use **My Apps → +** in SideStore. See [SideStore documentation](https://docs.sidestore.io/) for initial setup.
+
+## Native playback and downloads
+
+1. Open **Library → Downloads & files → +**. Import an audio or video file from Files, or paste a direct HTTPS media link that you have permission to use.
+2. Choose **Add link** to stream or **Add and download** to keep a local copy. The checkmark confirms Flow has validated the saved file. Use **Offline** to browse saved copies and **Downloading** to view or cancel transfers.
+3. Play a file, minimize the player with the down arrow, or lock the screen. The mini player and system media controls share the same queue. **Settings → Native player** controls background audio and rewind after a pause.
+
+Supported file types include MP4, M4V, MOV, M4A, MP3, WAV, AAC, AIFF, CAF and FLAC, subject to device codec support. Direct links need a supported file extension. HLS (.m3u8) streams online only. Downloading can use cellular data. Removing the app also removes its private media copies.
+
+**YouTube watch links** use the visible YouTube embed. This player does not offer native stream URLs, background audio or downloads through Flow. For a video you own, [export your own upload](https://support.google.com/youtube/answer/56100), open its watch page in Flow and choose **Attach my copy**. Flow prefers the attached copy on future plays unless you disable that setting. The copy also appears under **Downloads & files**.
 
 ## What runs on iOS
 
 The build checks out [Flow-Tube/Flow at e3c0725](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596) under `Vendor/Flow`. The [port adapters](Port) compile selected Kotlin sources from that checkout into an offline JavaScriptCore module using Kotlin/JS. No third-party iOS port or prebuilt IPA is used.
 
-The [porting notes](PORTING.md) list all 36 upstream Kotlin inputs, the changes needed for iOS and the differences from Android.
+The [porting notes](PORTING.md) list all 42 upstream Kotlin inputs, the changes needed for iOS and the differences from Android.
 
 - **Home** ranks public uploads from followed channels and a starter selection with FlowNeuro. Explore Flow's topics, switch to Latest or resume a video.
 - **Shorts** on Home uses Flow's channel ordering. Open a Short in portrait, move between clips or hide Shorts from feeds in Settings.
@@ -27,9 +37,11 @@ The [porting notes](PORTING.md) list all 36 upstream Kotlin inputs, the changes 
 - **Library** supports saved videos, queue, history, playlists and single-file imports. Choose the import button in Library for Flow playlist JSON or NewPipe subscription JSON. Watch later imports merge into Saved. Channels without a UC ID are skipped.
 - **Settings** offers Flow's 26 built-in palettes with light, dark and AMOLED variants. Optional SponsorBlock and DeArrow features use Flow's segment and branding logic.
 
-SwiftUI replaces Jetpack Compose. WebKit hosts the YouTube embedded player and web search. Public channel feeds and oEmbed supply metadata. Videos that prohibit embedding may require opening YouTube. This version lacks the Android media pipeline, downloads, background audio, account sync, native comments, infinite Shorts discovery and full Android recommendation inputs.
+SwiftUI replaces Jetpack Compose. WebKit hosts YouTube search and playback. Public channel feeds and oEmbed supply metadata. Videos that prohibit embedding may require opening YouTube. Android's Media3 pipeline, YouTube stream downloads, account sync, native comments, infinite Shorts discovery and full Android recommendation inputs remain outside this port.
 
 ## Privacy
+
+Flow keeps media links, including any query parameters, on your device. Opening or downloading a link contacts its host. Importing a file makes a separate local copy. Flow checks free space before saving and excludes the media folder from device backups. It does not upload your files. The simulator test uses a silent synthetic recording from this repository.
 
 History, preferences and playlists stay on the device. You can pause history, clear it or disable personalized ranking in Settings. Search, thumbnails, feeds and playback contact YouTube and Google. Their [terms](https://www.youtube.com/t/terms) and [privacy policy](https://policies.google.com/privacy) apply.
 

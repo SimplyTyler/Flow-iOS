@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Native counterparts to Flow's DownloadStaging, DownloadValidator and LocalCopySource.
+import AVFoundation
+import SwiftUI
+
+@MainActor
+final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
+    static let shared = MediaStore()
+    static let sessionIdentifier = (Bundle.main.bundleIdentifier ?? "io.github.simplytyler.flow") + ".downloads"
+
+    @Published private(set) var assets: [MediaAsset] = []
+    @Published private(set) var progress: [UUID: Double] = [:]
+    @Published var issue: String?
+
+    private let catalog = MediaAsset.directory.appendingPathComponent("Catalog.json")
+    private var transfers: [UUID: URLSessionTask] = [:]
+    private var validating = Set<UUID>()
+    private var checkedBytes: [UUID: Int64] = [:]
+    private var eventsDelivered = false
+    private var completions: [() -> Void] = []
+    private var readOnly = false
+
+    private lazy var session: URLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
+        config.sessionSendsLaunchEvents = true
+        config.httpMaximumConnectionsPerHost = 3
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        // Callbacks on the serial main queue allow us to move Apple's temporary file
+        // synchronously and keep the download catalog isolated to the main actor.
+        return URLSession(configuration: config, delegate: self, delegateQueue: .main)
+    }()
+
+    private override init() {
+        super.init()
+        do {
+            var directory = MediaAsset.directory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
+            if FileManager.default.fileExists(atPath: catalog.path) {
+                assets = try JSONDecoder().decode([MediaAsset].self, from: Data(contentsOf: catalog))
+            }
+            for asset in assets where asset.transferID != nil { progress[asset.id] = 0 }
+        } catch {
+            readOnly = true
+            issue = "Flow couldn’t open the media library. Existing files have been kept."
+        }
+        let pending = Set(assets.compactMap(\.transferID))
+        session.getAllTasks { [weak self] tasks in
+            DispatchQueue.main.async { self?.restore(tasks, pending: pending) }
+        }
+    }
+
+    private func save(_ updated: [MediaAsset]) throws {
+        guard !readOnly else { throw MediaError.storage }
+        do {
+            try JSONEncoder().encode(updated).write(to: catalog, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            assets = updated
+        } catch { throw MediaError.storage }
+    }
+
+    private func upsert(_ asset: MediaAsset) throws {
+        var updated = assets
+        if let index = updated.firstIndex(where: { $0.id == asset.id }) {
+            updated[index] = asset
+        } else {
+            updated.insert(asset, at: 0)
+        }
+        try save(updated)
+    }
+
+    @discardableResult
+    func add(url: String, title: String, videoID: String? = nil) throws -> MediaAsset {
+        let source = try MediaAsset.link(url)
+        if let existing = assets.first(where: { $0.remoteURL == source && $0.videoID == videoID }) {
+            return existing
+        }
+        let asset = try MediaAsset(source: source, title: title, videoID: videoID)
+        try upsert(asset)
+        return asset
+    }
+
+    @discardableResult
+    func importFile(_ url: URL, title: String, videoID: String? = nil) async throws -> MediaAsset {
+        guard url.isFileURL else { throw MediaError.invalidLink }
+        let asset = try MediaAsset(source: url, title: title, videoID: videoID)
+        let staging = stagedURL(asset, token: UUID())
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try await Self.copyFile(url, to: staging)
+        let verified = try await Self.validate(asset, at: staging)
+        try Task.checkCancellation()
+        try commit(verified, from: staging)
+        return verified
+    }
+
+    nonisolated private static func copyFile(_ url: URL, to target: URL) async throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var coordinationError: NSError?
+        var readError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { file in
+            do {
+                let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                guard info.isRegularFile == true, info.isSymbolicLink != true else { throw MediaError.unreadable }
+                try checkCapacity(remaining: Int64(info.fileSize ?? 0))
+                try FileManager.default.copyItem(at: file, to: target)
+            } catch { readError = error }
+        }
+        if let error = coordinationError { throw error }
+        if let error = readError { throw error }
+    }
+
+    nonisolated private static func checkCapacity(remaining: Int64) throws {
+        let values = try? MediaAsset.directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        try MediaAsset.checkSpace(available: values?.volumeAvailableCapacityForImportantUsage, remaining: remaining)
+    }
+
+    nonisolated private static func validate(_ asset: MediaAsset, at file: URL) async throws -> MediaAsset {
+        let length = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard length > 0 else { throw MediaError.incomplete }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let prefix = try handle.read(upToCount: 64) ?? Data()
+        // A renamed HLS playlist can appear playable online but won't work offline.
+        let header = String(decoding: prefix, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !header.contains("#EXTM3U"), !header.hasPrefix("<") else { throw MediaError.invalidResponse }
+        let item = AVURLAsset(url: file)
+        let (playable, tracks, duration) = try await item.load(.isPlayable, .tracks, .duration)
+        let video = tracks.contains { $0.mediaType == .video }
+        let audio = tracks.contains { $0.mediaType == .audio }
+        guard playable, audio || video, duration.seconds.isFinite, duration.seconds > 0 else {
+            throw MediaError.unreadable
+        }
+        var verified = asset
+        verified.isAudio = !video
+        verified.byteCount = Int64(length)
+        verified.transferID = nil
+        return verified
+    }
+
+    private func stagedURL(_ asset: MediaAsset, token: UUID) -> URL {
+        MediaAsset.directory.appendingPathComponent(token.uuidString + ".part")
+            .appendingPathExtension(asset.fileExtension)
+    }
+
+    private func commit(_ asset: MediaAsset, from staging: URL) throws {
+        let fm = FileManager.default
+        try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                             ofItemAtPath: staging.path)
+        try fm.moveItem(at: staging, to: asset.localURL)
+        do {
+            try upsert(asset)
+        } catch {
+            try? fm.removeItem(at: asset.localURL)
+            throw error
+        }
+    }
+
+    func download(_ asset: MediaAsset) {
+        guard var item = assets.first(where: { $0.id == asset.id }), item.canDownload,
+              item.transferID == nil, let url = item.remoteURL else { return }
+        do {
+            try Self.checkCapacity(remaining: 0)
+            let token = UUID()
+            item.transferID = token
+            try upsert(item)
+            let task = session.downloadTask(with: url)
+            task.taskDescription = token.uuidString
+            transfers[token] = task
+            progress[item.id] = 0
+            task.resume()
+        } catch { issue = error.localizedDescription }
+    }
+
+    func cancel(_ asset: MediaAsset) {
+        if let token = assets.first(where: { $0.id == asset.id })?.transferID {
+            endTransfer(token, error: nil)
+        }
+    }
+
+    func remove(_ asset: MediaAsset) {
+        guard let item = assets.first(where: { $0.id == asset.id }) else { return }
+        do {
+            try save(assets.filter { $0.id != item.id })
+            if let token = item.transferID { clearTask(token, id: item.id) }
+            if item.isOffline { try FileManager.default.removeItem(at: item.localURL) }
+        } catch { issue = error.localizedDescription }
+    }
+
+    func removeDownload(_ asset: MediaAsset) {
+        guard var item = assets.first(where: { $0.id == asset.id }), item.isOffline, item.remoteURL != nil else { return }
+        do {
+            try FileManager.default.removeItem(at: item.localURL)
+            item.byteCount = 0
+            try upsert(item)
+        } catch { issue = error.localizedDescription }
+    }
+
+    private func clearTask(_ token: UUID, id: UUID) {
+        transfers.removeValue(forKey: token)?.cancel()
+        checkedBytes[token] = nil
+        progress[id] = nil
+    }
+
+    private func endTransfer(_ token: UUID, error: Error?) {
+        guard var item = assets.first(where: { $0.transferID == token }) else { return }
+        clearTask(token, id: item.id)
+        item.transferID = nil
+        if let error { issue = error.localizedDescription }
+        do { try upsert(item) } catch { issue = error.localizedDescription }
+    }
+
+    private func restore(_ tasks: [URLSessionTask], pending: Set<UUID>) {
+        for task in tasks {
+            guard let token = task.taskDescription.flatMap(UUID.init(uuidString:)),
+                  let item = assets.first(where: { $0.transferID == token }) else {
+                task.cancel()
+                continue
+            }
+            transfers[token] = task
+            progress[item.id] = max(0, min(1, task.progress.fractionCompleted))
+            if task.state == .suspended { task.resume() }
+        }
+        for token in pending where transfers[token] == nil && !validating.contains(token) {
+            guard let item = assets.first(where: { $0.transferID == token }) else { continue }
+            let staging = stagedURL(item, token: token)
+            if FileManager.default.fileExists(atPath: staging.path) {
+                validateTransfer(item, token: token, staging: staging)
+            } else if FileManager.default.fileExists(atPath: item.localURL.path) {
+                // The app stopped between moving the verified file and writing Catalog.json.
+                validateTransfer(item, token: token, staging: item.localURL)
+            } else {
+                endTransfer(token, error: MediaError.incomplete)
+            }
+        }
+    }
+
+    private func received(_ task: URLSessionDownloadTask, at file: URL) {
+        guard let token = task.taskDescription.flatMap(UUID.init(uuidString:)),
+              let item = assets.first(where: { $0.transferID == token }) else { return }
+        do {
+            let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            try MediaAsset.checkResponse(task.response, bytes: Int64(bytes))
+            let staging = stagedURL(item, token: token)
+            try FileManager.default.moveItem(at: file, to: staging)
+            validateTransfer(item, token: token, staging: staging)
+        } catch { endTransfer(token, error: error) }
+    }
+
+    private func validateTransfer(_ item: MediaAsset, token: UUID, staging: URL) {
+        guard validating.insert(token).inserted else { return }
+        progress[item.id] = 1
+        Task {
+            var keepFile = false
+            defer {
+                if !keepFile { try? FileManager.default.removeItem(at: staging) }
+                validating.remove(token)
+                completeIfReady()
+            }
+            do {
+                let verified = try await Self.validate(item, at: staging)
+                guard assets.contains(where: { $0.transferID == token }) else { return }
+                if staging == item.localURL {
+                    try upsert(verified)
+                } else {
+                    try commit(verified, from: staging)
+                }
+                keepFile = true
+                clearTask(token, id: item.id)
+            } catch { endTransfer(token, error: error) }
+        }
+    }
+
+    func finishBackgroundEvents(identifier: String, completionHandler: @escaping () -> Void) {
+        guard identifier == Self.sessionIdentifier else { completionHandler(); return }
+        completions.append(completionHandler)
+        completeIfReady()
+    }
+
+    private func completeIfReady() {
+        guard eventsDelivered, validating.isEmpty, !completions.isEmpty else { return }
+        eventsDelivered = false
+        let handlers = completions
+        completions.removeAll()
+        handlers.forEach { $0() }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didFinishDownloadingTo location: URL) {
+        MainActor.assumeIsolated { self.received(downloadTask, at: location) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                                didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                                totalBytesExpectedToWrite: Int64) {
+        MainActor.assumeIsolated {
+            guard let token = downloadTask.taskDescription.flatMap(UUID.init(uuidString:)),
+                  let item = assets.first(where: { $0.transferID == token }) else { return }
+            do {
+                if checkedBytes[token] == nil { try MediaAsset.checkResponse(downloadTask.response) }
+                if checkedBytes[token] == nil || totalBytesWritten - (checkedBytes[token] ?? 0) >= 8 * 1024 * 1024 {
+                    try Self.checkCapacity(remaining: max(0, totalBytesExpectedToWrite - totalBytesWritten))
+                    checkedBytes[token] = totalBytesWritten
+                }
+                if totalBytesExpectedToWrite > 0 {
+                    let fraction = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+                    if fraction - (progress[item.id] ?? 0) >= 0.005 { progress[item.id] = fraction }
+                }
+            } catch { endTransfer(token, error: error) }
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let error, let token = task.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
+        MainActor.assumeIsolated { self.endTransfer(token, error: error) }
+    }
+
+    nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        MainActor.assumeIsolated {
+            eventsDelivered = true
+            completeIfReady()
+        }
+    }
+}

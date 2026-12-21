@@ -11,6 +11,11 @@ struct WatchScreen: View {
     @State private var loaded: (id: String, segments: [Community.Segment])?
     let video: Video
 
+    private var resumeFrom: Double {
+        guard library.data.recordHistory, let point = library.data.positions[video.id] else { return 0 }
+        return NativePolicy.start(position: point.seconds, duration: point.duration, audio: false)
+    }
+
     private func playerHeight(_ size: CGSize) -> CGFloat {
         let width = min(size.width, 760)
         if video.isShort == true {
@@ -23,7 +28,7 @@ struct WatchScreen: View {
     private var player: some View {
         YouTubePlayer(
             videoID: video.id,
-            start: library.data.recordHistory ? library.data.positions[video.id]?.seconds ?? 0 : 0,
+            start: resumeFrom,
             segments: sponsorBlock && loaded?.id == video.id ? loaded?.segments ?? [] : [],
             controls: controls,
             onProgress: { seconds, duration in
@@ -110,6 +115,7 @@ struct WatchScreen: View {
                                 }
                             }
                             videoInfo
+                            MediaCopyControls(video: video)
                             Divider()
                             relatedVideos
                         }

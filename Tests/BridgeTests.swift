@@ -30,6 +30,25 @@ enum BridgeTests {
         let order = runtime.invoke("flowShorts", input: ["items": reels])!
         let ordered = try JSONDecoder().decode([String].self, from: order)
         precondition(ordered == ["a", "b", "d", "c"])
+        struct Playback: Encodable {
+            let action: String
+            var position: Double?
+            var duration: Double?
+            var audio: Bool?
+            var enabled: Bool?
+            var active: Bool?
+            var count: Int?
+            var current: Int?
+        }
+        let resume = Playback(action: "start", position: 23.75, duration: 900, audio: true)
+        let start = try JSONDecoder().decode(Double.self, from: runtime.invoke("flowPlayback", input: resume)!)
+        precondition(start == 23.75)
+        let background = Playback(action: "background", enabled: true, active: true)
+        let keep = try JSONDecoder().decode(Bool.self, from: runtime.invoke("flowPlayback", input: background)!)
+        precondition(keep)
+        let shuffle = Playback(action: "shuffle", count: 4, current: 2)
+        let queue = try JSONDecoder().decode([Int].self, from: runtime.invoke("flowPlayback", input: shuffle)!)
+        precondition(queue.first == 2 && queue.sorted() == [0, 1, 2, 3])
         let categories = try JSONSerialization.jsonObject(with: options) as? [String: Any]
         precondition(categories?["categories"] != nil)
         let branded = runtime.invoke("flowBranding", input: [

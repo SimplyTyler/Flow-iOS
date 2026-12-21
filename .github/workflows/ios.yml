@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'Flow/**'
+      - 'Configuration/**'
       - 'Flow.xcodeproj/**'
       - 'Port/**'
       - 'Vendor/Flow'
@@ -43,6 +44,9 @@ jobs:
           build/CoreTests
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/PlaylistTests.swift -o build/PlaylistTests
           build/PlaylistTests
+          xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/MediaTests.swift -o build/MediaTests
+          build/MediaTests
+          plutil -lint Configuration/Info.plist Flow/PrivacyInfo.xcprivacy
       - name: Check packaging and SideStore metadata
         run: python3 -B -m unittest discover -s Tests -p 'test_*.py' -v
       - name: Build iPhone and iPad app
@@ -55,6 +59,8 @@ jobs:
             2>&1 | tee build/compile.log || { grep -A 4 'error:' build/compile.log || true; exit 1; }
           xcrun lipo build/Flow.app/Flow -verify_arch arm64
           cmp Flow/AndroidFlow.txt build/Flow.app/AndroidFlow.txt
+          test "$(/usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes:0' build/Flow.app/Info.plist)" = audio
+          test -f build/Flow.app/PrivacyInfo.xcprivacy
       - name: Prepare and verify SideStore files
         run: |
           python3 scripts/package.py build/Flow.app dist --repo "$GITHUB_REPOSITORY"
@@ -81,7 +87,7 @@ jobs:
           fi
           gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS dist/LICENSE.txt dist/Flow-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flow $version" \
-            --notes "Partial iOS 16+ port based on the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. This community build includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files. See the README for working features, privacy and limitations."
+            --notes "Native playback, background audio and offline storage for imported files and supported direct links. Open Library → Downloads & files. YouTube watch links still use the embedded player. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
           echo "SideStore source $feed" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve verified packages if publishing fails
         if: failure() && hashFiles('dist/SHA256SUMS') != ''

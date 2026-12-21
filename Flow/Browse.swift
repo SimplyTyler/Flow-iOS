@@ -180,6 +180,7 @@ struct LibraryScreen: View {
     @State private var page = 0
     var body: some View {
         List {
+            MediaLibraryLink()
             Picker("Collection", selection: $page) {
                 Text("Saved").tag(0)
                 Text("Queue").tag(1)

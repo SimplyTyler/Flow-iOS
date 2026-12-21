@@ -46,6 +46,7 @@ class PackageTests(unittest.TestCase):
             "CFBundlePackageType": "APPL",
             "CFBundleSupportedPlatforms": ["iPhoneOS"],
             "MinimumOSVersion": "16.0",
+            "UIBackgroundModes": ["audio"],
             "CFBundleShortVersionString": "2.4.1",
             "CFBundleVersion": "17",
         }
@@ -128,6 +129,7 @@ class PackageTests(unittest.TestCase):
             "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
             "DTPlatformName": "iphonesimulator",
             "MinimumOSVersion": "17.0",
+            "UIBackgroundModes": [],
             "CFBundleShortVersionString": "1.0/other",
             "CFBundleVersion": 17,
             "NSCameraUsageDescription": "Record video",

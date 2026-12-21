@@ -32,6 +32,7 @@ def read_info(app):
         "CFBundlePackageType": "APPL",
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "MinimumOSVersion": "16.0",
+        "UIBackgroundModes": ["audio"],
     }
     for key, value in expected.items():
         if info.get(key) != value:
@@ -93,7 +94,8 @@ def make_source(info, repo, size):
         "bundleIdentifier": info["CFBundleIdentifier"],
         "developerName": repo.split("/")[0],
         "localizedDescription": (
-            "Watch YouTube videos, follow channels and organize a personal queue. "
+            "Play your files and supported direct media links with background audio and offline downloads. "
+            "YouTube watch links use the embedded player. "
             "This partial iOS port of the Flow Android Client by A-EDev ranks new uploads "
             "with FlowNeuro and MusicBrain on your device. https://github.com/Flow-Tube/Flow"
         ),

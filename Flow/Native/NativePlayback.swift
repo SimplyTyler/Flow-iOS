@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// iOS playback adapter for Flow Android Client, https://github.com/Flow-Tube/Flow
+import AVFoundation
+import Combine
+import Foundation
+import MediaPlayer
+
+/// One session for the full player, mini player, and lock screen. Its lifetime is
+/// independent of the view presenting a particular AVPlayerViewController.
+@MainActor
+final class NativePlayback: NSObject, ObservableObject {
+    let player = AVPlayer()
+    @Published private(set) var current: MediaAsset?
+    @Published private(set) var seconds = 0.0
+    @Published private(set) var duration = 0.0
+    @Published private(set) var playing = false
+    @Published private(set) var loading = false
+    @Published private(set) var issue: String?
+    @Published var presented = false
+    @Published var recordHistory = true
+    @Published var repeatAll = false {
+        didSet { updateNowPlaying() }
+    }
+    @Published private var queue = [MediaAsset]()
+
+    private static let positionKey = "nativePositions"
+    @Published private var positions = [String: Double]() {
+        didSet { UserDefaults.standard.set(positions, forKey: Self.positionKey) }
+    }
+    var hasHistory: Bool { !positions.isEmpty }
+
+    private var index = 0
+    private var nextIndex: Int? {
+        guard !queue.isEmpty else { return nil }
+        return NativePolicy.nextIndex(count: queue.count, current: index, loop: repeatAll)
+    }
+    var canNext: Bool { nextIndex != nil }
+    var canPrevious: Bool { queue.indices.contains(index - 1) }
+
+    private var background = false
+    private var backgroundAllowed = false
+    private var resumeOnInterruptionEnd = false
+    private var pausedAt: Date?
+    private var wantsPlay = false
+    private var ready = false
+    private var finished = false
+    private var lastSave = Date.distantPast
+    private var playerObservation: NSKeyValueObservation?
+    private var itemObservation: NSKeyValueObservation?
+    private var periodic: Any?
+    private var commands = [(MPRemoteCommand, Any)]()
+    private var notifications = [NSObjectProtocol]()
+
+    override init() {
+        super.init()
+        positions = UserDefaults.standard.dictionary(forKey: Self.positionKey) as? [String: Double] ?? [:]
+        // AVKit can change the rate and time directly through its transport controls.
+        playerObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.transportChanged() }
+        }
+        periodic = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600),
+                                                  queue: .main) { [weak self] _ in
+            DispatchQueue.main.async { self?.tick() }
+        }
+        observe(.AVPlayerItemDidPlayToEndTime) { playback, note in
+            guard let item = note.object as? AVPlayerItem, item === playback.player.currentItem else { return }
+            playback.ended()
+        }
+        observe(.AVPlayerItemFailedToPlayToEndTime) { playback, note in
+            guard let item = note.object as? AVPlayerItem, item === playback.player.currentItem else { return }
+            playback.fail("Playback stopped. Check the media file or network connection and try again.")
+        }
+        observe(AVAudioSession.interruptionNotification) { playback, note in
+            playback.interruption(note)
+        }
+        observe(AVAudioSession.routeChangeNotification) { playback, note in
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                playback.pause()
+            }
+        }
+    }
+
+    deinit {
+        if let periodic { player.removeTimeObserver(periodic) }
+        for token in notifications { NotificationCenter.default.removeObserver(token) }
+        for (command, token) in commands { command.removeTarget(token) }
+    }
+
+    private func observe(_ name: Notification.Name, action: @escaping @MainActor (NativePlayback, Notification) -> Void) {
+        let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+            DispatchQueue.main.async {
+                if let self { action(self, note) }
+            }
+        }
+        notifications.append(token)
+    }
+
+    // MARK: - Transport
+
+    func play(_ asset: MediaAsset, queue items: [MediaAsset] = []) {
+        var seen = Set<UUID>()
+        queue = items.filter { $0.playbackURL != nil && seen.insert($0.id).inserted }
+        if let slot = queue.firstIndex(where: { $0.id == asset.id }) {
+            queue[slot] = asset
+            index = slot
+        } else {
+            queue.insert(asset, at: 0)
+            index = 0
+        }
+        presented = true
+        if current?.id == asset.id, current?.playbackURL == asset.playbackURL, issue == nil {
+            resume()
+            updateNowPlaying()
+        } else {
+            loadCurrent()
+        }
+    }
+
+    func next() {
+        guard let slot = nextIndex, queue.indices.contains(slot) else { return }
+        index = slot
+        loadCurrent()
+    }
+
+    func previous() {
+        guard canPrevious else { return }
+        index -= 1
+        loadCurrent()
+    }
+
+    func retry() { if current != nil { loadCurrent() } }
+
+    func toggle() {
+        if playing || wantsPlay { pause() } else { resume() }
+    }
+
+    func pause() {
+        guard current != nil else { return }
+        resumeOnInterruptionEnd = false
+        wantsPlay = false
+        if playing { pausedAt = Date() }
+        player.pause()
+        playing = false
+        loading = !ready && issue == nil
+        saveProgress()
+        updateNowPlaying()
+    }
+
+    func seek(to position: Double) {
+        guard ready, duration > 0, position.isFinite else { return }
+        finished = false
+        pausedAt = nil
+        seconds = NativePolicy.seek(position: position, duration: duration)
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero)
+        updateNowPlaying()
+    }
+
+    func stop() {
+        guard current != nil else { return }
+        saveProgress()
+        detach()
+        current = nil
+        presented = false
+        queue.removeAll()
+        index = 0
+        for (command, token) in commands { command.removeTarget(token) }
+        commands.removeAll()
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    func forget(_ id: UUID) {
+        if current?.id == id {
+            stop()
+        } else if let removed = queue.firstIndex(where: { $0.id == id }) {
+            queue.remove(at: removed)
+            if removed < index { index -= 1 }
+            updateNowPlaying()
+        }
+        positions.removeValue(forKey: id.uuidString)
+    }
+
+    func clearHistory() { positions.removeAll() }
+
+    private func detach() {
+        itemObservation = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        ready = false
+        wantsPlay = false
+        resumeOnInterruptionEnd = false
+        finished = false
+        playing = false
+        loading = false
+        issue = nil
+        seconds = 0
+        duration = 0
+        pausedAt = nil
+        lastSave = .distantPast
+    }
+
+    private func loadCurrent() {
+        guard queue.indices.contains(index) else { return }
+        saveProgress()
+        detach()
+        // A queued link may have finished downloading during the previous item.
+        let asset = MediaStore.shared.assets.first { $0.id == queue[index].id } ?? queue[index]
+        queue[index] = asset
+        current = asset
+        setBackground(background)
+        guard let url = asset.playbackURL else {
+            fail("This item is unavailable. Import it again or check its link.")
+            return
+        }
+        installCommands()
+        let item = AVPlayerItem(url: url)
+        loading = true
+        wantsPlay = !background || backgroundAllowed
+        player.replaceCurrentItem(with: item)
+        itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            DispatchQueue.main.async { self?.statusChanged(item) }
+        }
+        updateNowPlaying()
+    }
+
+    private func statusChanged(_ item: AVPlayerItem) {
+        guard item === player.currentItem else { return }
+        if item.status == .failed {
+            fail("This media couldn’t be opened. Check that the file or stream is available and supported on iOS.")
+            return
+        }
+        guard item.status == .readyToPlay, !ready, let current else { return }
+        ready = true
+        loading = false
+        duration = item.duration.seconds.isFinite ? max(0, item.duration.seconds) : 0
+        if recordHistory, let position = positions[current.id.uuidString] {
+            let start = NativePolicy.start(position: position, duration: duration, audio: current.isAudio)
+            if start > 0 { seek(to: start) }
+        }
+        if wantsPlay { resume() }
+        updateNowPlaying()
+    }
+
+    private func resume() {
+        guard current != nil, !background || backgroundAllowed else { return }
+        if issue != nil {
+            retry()
+            return
+        }
+        wantsPlay = true
+        guard ready else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default)
+            try session.setActive(true)
+        } catch {
+            fail("Flow couldn’t start audio. Try again when the other audio session has ended.")
+            return
+        }
+        if finished { seek(to: 0) }
+        player.play()
+        transportChanged()
+    }
+
+    private func transportChanged() {
+        guard ready, issue == nil else { return }
+        let active = player.timeControlStatus != .paused
+        if active && background && !backgroundAllowed {
+            pause()
+            return
+        }
+        loading = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        wantsPlay = active
+        if active && !playing {
+            finished = false
+            if let pausedAt {
+                let rewind = Double(UserDefaults.standard.integer(forKey: "resumeRewind"))
+                let target = NativePolicy.rewind(position: seconds, paused: -pausedAt.timeIntervalSinceNow,
+                                                 seconds: rewind, isLive: duration <= 0)
+                if target < seconds { seek(to: target) }
+            }
+            self.pausedAt = nil
+        } else if !active && playing {
+            pausedAt = Date()
+            saveProgress()
+        }
+        playing = active
+        updateNowPlaying()
+    }
+
+    private func tick() {
+        guard ready, let item = player.currentItem, issue == nil else { return }
+        let time = item.currentTime().seconds
+        if time.isFinite { seconds = max(0, time) }
+        let total = item.duration.seconds
+        if total.isFinite && duration != total {
+            duration = max(0, total)
+            updateNowPlaying()
+        }
+        if playing && Date().timeIntervalSince(lastSave) >= 5 {
+            saveProgress()
+            updateNowPlaying()
+        }
+    }
+
+    private func saveProgress() {
+        guard recordHistory, ready, !finished, duration > 0, let current else { return }
+        let time = player.currentTime().seconds
+        guard time.isFinite, time > 0 else { return }
+        seconds = time
+        lastSave = Date()
+        let saved = NativePolicy.start(position: time, duration: duration, audio: current.isAudio)
+        if saved > 0 {
+            positions[current.id.uuidString] = saved
+        } else if positions[current.id.uuidString] != nil {
+            positions.removeValue(forKey: current.id.uuidString)
+        }
+    }
+
+    private func ended() {
+        guard !finished, let current else { return }
+        finished = true
+        wantsPlay = false
+        playing = false
+        loading = false
+        pausedAt = nil
+        if recordHistory { positions.removeValue(forKey: current.id.uuidString) }
+        if canNext { next() } else { updateNowPlaying() }
+    }
+
+    private func fail(_ message: String) {
+        issue = message
+        loading = false
+        pause()
+    }
+
+    // MARK: - Audio session
+
+    func setBackground(_ background: Bool) {
+        self.background = background
+        let enabled = UserDefaults.standard.object(forKey: "nativeBackground") as? Bool ?? true
+        backgroundAllowed = NativePolicy.keepBackground(enabled: enabled, active: current != nil)
+        player.audiovisualBackgroundPlaybackPolicy = backgroundAllowed ? .continuesIfPossible : .pauses
+        if background {
+            saveProgress()
+            if !backgroundAllowed { pause() }
+        }
+    }
+
+    private func interruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let kind = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch kind {
+        case .began:
+            let resume = wantsPlay || playing
+            pause()
+            resumeOnInterruptionEnd = resume
+        case .ended:
+            let flags = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume)
+            if resumeOnInterruptionEnd && shouldResume { resume() }
+            resumeOnInterruptionEnd = false
+        @unknown default:
+            break
+        }
+    }
+
+    // MARK: - Lock screen and headset controls
+
+    private func installCommands() {
+        guard commands.isEmpty else { return }
+        let center = MPRemoteCommandCenter.shared()
+        bind(center.playCommand) { engine, _ in engine.resume() }
+        bind(center.pauseCommand) { engine, _ in engine.pause() }
+        bind(center.togglePlayPauseCommand) { engine, _ in engine.toggle() }
+        bind(center.nextTrackCommand) { engine, _ in engine.next() }
+        bind(center.previousTrackCommand) { engine, _ in engine.previous() }
+        bind(center.changePlaybackPositionCommand) { engine, event in
+            if let seek = event as? MPChangePlaybackPositionCommandEvent { engine.seek(to: seek.positionTime) }
+        }
+    }
+
+    private func bind(_ command: MPRemoteCommand, action: @escaping @MainActor (NativePlayback, MPRemoteCommandEvent) -> Void) {
+        command.isEnabled = true
+        let token = command.addTarget { [weak self] event in
+            DispatchQueue.main.async {
+                if let self { action(self, event) }
+            }
+            return .success
+        }
+        commands.append((command, token))
+    }
+
+    private func updateNowPlaying() {
+        guard let current else { return }
+        let center = MPRemoteCommandCenter.shared()
+        center.nextTrackCommand.isEnabled = canNext
+        center.previousTrackCommand.isEnabled = canPrevious
+        center.changePlaybackPositionCommand.isEnabled = duration > 0
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: current.title,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: seconds,
+            MPNowPlayingInfoPropertyPlaybackRate: playing && !loading ? Double(player.rate) : 0,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count
+        ]
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}

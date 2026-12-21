@@ -1,21 +1,55 @@
 import SwiftUI
 
+final class FlowDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        MediaStore.shared.finishBackgroundEvents(identifier: identifier, completionHandler: completionHandler)
+    }
+}
+
 @main
 struct FlowApp: App {
+    @UIApplicationDelegateAdaptor(FlowDelegate.self) private var delegate
     @StateObject private var library = Library()
+    @StateObject private var media = MediaStore.shared
+    @StateObject private var playback = NativePlayback()
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("palette") private var palette = "default"
+    @AppStorage("nativeBackground") private var background = true
 
     var body: some Scene {
         WindowGroup {
             let colors = FlowPalette.colors(id: palette, black: appearance == 3)
             RootView()
                 .environmentObject(library)
+                .environmentObject(media)
+                .environmentObject(playback)
                 .environment(\.flowColors, colors)
                 .preferredColorScheme(appearance == 0 ? nil : (appearance == 1 ? .light : .dark))
                 .tint(colors.primary)
-                .onChange(of: phase) { if $0 != .active { library.flush() } }
+                .onAppear {
+                    playback.recordHistory = library.data.recordHistory
+                    library.openCopy = { [weak media, weak playback] video in
+                        guard let playback else { return false }
+                        if UserDefaults.standard.object(forKey: "preferCopies") as? Bool != false,
+                           let asset = media?.copyForVideo(video.id) {
+                            playback.play(asset)
+                            return true
+                        }
+                        if playback.current != nil { playback.stop() }
+                        return false
+                    }
+                }
+                .onChange(of: library.data.recordHistory) { playback.recordHistory = $0 }
+                .onChange(of: phase) { newPhase in
+                    if newPhase != .active { library.flush() }
+                    playback.setBackground(newPhase == .background)
+                }
+                .onChange(of: background) { _ in playback.setBackground(phase == .background) }
+                #if DEBUG && targetEnvironment(simulator)
+                .task { await NativeSmoke.runIfNeeded(media: media, playback: playback) }
+                #endif
         }
     }
 }
@@ -28,6 +62,7 @@ struct SearchRequest: Identifiable {
 
 struct RootView: View {
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var playback: NativePlayback
     @State private var request: SearchRequest?
     @State private var selectedID: String?
     @State private var selectedMusic = false
@@ -41,16 +76,21 @@ struct RootView: View {
             NavigationStack {
                 HomeScreen(music: false, openSettings: { showSettings = true }, search: { searchMusic = false; tab = 1 })
             }
+            .withAudioBar()
             .tabItem { Label("Home", systemImage: "house.fill") }.tag(0)
             NavigationStack {
                 HomeScreen(music: true, openSettings: { showSettings = true }, search: { searchMusic = true; tab = 1 })
             }
+            .withAudioBar()
             .tabItem { Label("Music", systemImage: "music.note") }.tag(4)
             NavigationStack { SearchScreen(request: $request, music: $searchMusic) }
+                .withAudioBar()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(1)
             NavigationStack { FollowingScreen() }
+                .withAudioBar()
                 .tabItem { Label("Following", systemImage: "rectangle.stack.fill") }.tag(2)
             NavigationStack { LibraryScreen() }
+                .withAudioBar()
                 .tabItem { Label("Library", systemImage: "books.vertical.fill") }.tag(3)
         }
         .task { if library.feeds.isEmpty { await library.refresh() } }
@@ -69,8 +109,8 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: Binding(
-            get: { library.current != nil },
-            set: { if !$0 { library.current = nil } }
+            get: { library.current != nil || playback.presented },
+            set: { if !$0 { library.current = nil; playback.presented = false } }
         ), onDismiss: { library.scheduleRanking() }) {
             PlayingSheet()
         }
@@ -87,9 +127,12 @@ struct RootView: View {
 
 private struct PlayingSheet: View {
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var playback: NativePlayback
 
     var body: some View {
-        if let video = library.current {
+        if playback.presented, let item = playback.current {
+            NativeNowPlaying(asset: item).id(item.id)
+        } else if let video = library.current {
             WatchScreen(video: video).id(video.id)
         }
     }
@@ -97,11 +140,15 @@ private struct PlayingSheet: View {
 
 struct Preferences: View {
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var playback: NativePlayback
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("palette") private var palette = "default"
     @AppStorage("sponsorBlock") private var sponsorBlock = false
     @AppStorage("deArrow") private var deArrow = false
+    @AppStorage("nativeBackground") private var background = true
+    @AppStorage("preferCopies") private var preferCopies = true
+    @AppStorage("resumeRewind") private var rewind = 0
     @State private var confirm = false
 
     var body: some View {
@@ -122,6 +169,18 @@ struct Preferences: View {
                     Toggle("Show Shorts in feeds", isOn: $library.showShorts)
                 }
                 Section {
+                    Toggle("Background audio", isOn: $background)
+                    Toggle("Prefer my media copies", isOn: $preferCopies)
+                    Picker("Rewind after a pause", selection: $rewind) {
+                        Text("Off").tag(0)
+                        ForEach([5, 10, 15, 30], id: \.self) { value in Text("\(value) seconds").tag(value) }
+                    }
+                } header: {
+                    Text("Native player")
+                } footer: {
+                    Text("For files and direct media links in Library. Rewind applies after 30 seconds on pause. When a video has a copy you added, Flow can play it instead of the YouTube embed.")
+                }
+                Section {
                     Toggle("SponsorBlock", isOn: $sponsorBlock)
                     if sponsorBlock {
                         NavigationLink("Segment actions") { SponsorSettings() }
@@ -136,7 +195,7 @@ struct Preferences: View {
                     Toggle("Watch history and resume", isOn: $library.data.recordHistory)
                     Toggle("Personalized Home and Music", isOn: $library.data.personalize)
                     Button("Clear watch history", role: .destructive) { confirm = true }
-                        .disabled(library.data.history.isEmpty)
+                        .disabled(library.data.history.isEmpty && !playback.hasHistory)
                 } header: {
                     Text("On this device")
                 } footer: {
@@ -157,7 +216,10 @@ struct Preferences: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
             .confirmationDialog("Clear history and all resume positions?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Clear history", role: .destructive) { library.clearHistory() }
+                Button("Clear history", role: .destructive) {
+                    library.clearHistory()
+                    playback.clearHistory()
+                }
             }
         }
     }

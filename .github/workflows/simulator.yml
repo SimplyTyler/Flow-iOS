@@ -6,8 +6,10 @@ on:
     paths:
       - 'Flow/**'
       - 'Flow.xcodeproj/**'
+      - 'Configuration/**'
       - 'Port/**'
       - 'Vendor/Flow'
+      - 'Tests/Media/**'
       - '.github/workflows/simulator.yml'
   workflow_dispatch:
 
@@ -17,7 +19,7 @@ permissions:
 jobs:
   launch:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@v6
         with:
@@ -46,21 +48,55 @@ jobs:
           print(max(phones)[1])')"
           echo "DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device"
-      - name: Install and check launch and relaunch
+      - name: Install and check Home
         run: |
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl install "$DEVICE" build/Flow.app
           app=io.github.simplytyler.flow
-          for theme in light dark; do
-            xcrun simctl ui "$DEVICE" appearance "$theme"
-            pid="$(xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"
-            sleep 10
-            ps -p "$pid" -o command= | grep '/Flow.app/Flow'
-            xcrun simctl io "$DEVICE" screenshot "home-$theme.png"
+          xcrun simctl ui "$DEVICE" appearance light
+          pid="$(xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"
+          sleep 10
+          ps -p "$pid" -o command= | grep '/Flow.app/Flow'
+          xcrun simctl io "$DEVICE" screenshot home-light.png
+          xcrun simctl terminate "$DEVICE" "$app"
+      - name: Check native playback, download and offline relaunch
+        run: |
+          set -euo pipefail
+          app=io.github.simplytyler.flow
+          documents="$(xcrun simctl get_app_container "$DEVICE" "$app" data)/Documents"
+          mkdir -p "$documents"
+          cp Tests/Media/fixture.wav "$documents/fixture.wav"
+          xcrun simctl ui "$DEVICE" appearance dark
+          for phase in download offline; do
+            report="$documents/smoke-$phase.txt"
+            pid="$(SIMCTL_CHILD_FLOW_SMOKE_PHASE="$phase" SIMCTL_CHILD_FLOW_SMOKE_REVISION="$GITHUB_SHA" \
+              xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"
+            deadline=$((SECONDS + 310))
+            previous=""
+            while true; do
+              text="Waiting for $phase test to start"
+              if [[ -f "$report" ]]; then text="$(cat "$report")"; fi
+              if [[ "$text" != "$previous" ]]; then echo "$text"; previous="$text"; fi
+              case "$text" in
+                PASS*) break ;;
+                FAIL*) exit 1 ;;
+              esac
+              if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > deadline )); then
+                echo "::error::Native test stopped or timed out during $phase. Last status was $text"
+                exit 1
+              fi
+              sleep 1
+            done
+            if [[ "$phase" == offline ]]; then
+              xcrun simctl io "$DEVICE" screenshot native-player.png
+            fi
             xcrun simctl terminate "$DEVICE" "$app"
           done
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: simulator
-          path: home-*.png
+          path: |
+            home-*.png
+            native-player.png
           retention-days: 3
