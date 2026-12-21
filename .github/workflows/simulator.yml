@@ -1,0 +1,59 @@
+name: iPhone simulator smoke test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Flow/**'
+      - 'Flow.xcodeproj/**'
+      - '.github/workflows/simulator.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select a simulator from the latest installed iOS runtime
+        run: |
+          xcodebuild -version
+          device="$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          entries = json.load(sys.stdin)["devices"]
+          phones = [(list(map(int, re.findall(r"[0-9]+", runtime))), d["udid"])
+                    for runtime, devices in entries.items() if ".iOS-" in runtime
+                    for d in devices if d["name"].startswith("iPhone")]
+          print(max(phones)[1])')"
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Flow.xcodeproj -scheme Flow -configuration Debug \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$PWD/DerivedData" \
+            CONFIGURATION_BUILD_DIR="$PWD/build" build \
+            2>&1 | tee compile.log || { grep -A 4 'error:' compile.log || true; exit 1; }
+      - name: Install and check launch and relaunch
+        run: |
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" build/Flow.app
+          app=io.github.simplytyler.flow
+          for theme in light dark; do
+            xcrun simctl ui "$DEVICE" appearance "$theme"
+            pid="$(xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"
+            sleep 10
+            ps -p "$pid" -o command= | grep '/Flow.app/Flow'
+            xcrun simctl io "$DEVICE" screenshot "home-$theme.png"
+            xcrun simctl terminate "$DEVICE" "$app"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulator
+          path: home-*.png
+          retention-days: 3
