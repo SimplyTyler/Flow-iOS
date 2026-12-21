@@ -4,6 +4,7 @@ import WebKit
 
 struct YouTubePlayer: View {
     let videoID: String
+    let suspended: Bool
     let start: Double
     let segments: [Community.Segment]
     let controls: SponsorControls
@@ -61,7 +62,7 @@ private struct PlayerWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.player = player
-        context.coordinator.setActive(phase == .active, in: webView)
+        context.coordinator.setActive(phase == .active && !player.suspended, in: webView)
         context.coordinator.updateSegments(in: webView)
     }
 
@@ -296,7 +297,7 @@ private struct PlayerWebView: UIViewRepresentable {
                 case 2: player.onError("This video link is invalid.")
                 case 5: player.onError("YouTube couldn’t load this video in the player. Try again or open it in YouTube.")
                 case 100: player.onError("This video is private or unavailable.")
-                case 101, 150: player.onError("The creator only allows playback on YouTube.")
+                case 101, 150: player.onError("YouTube restricted this player. Open the watch page to check for a sign-in prompt.")
                 case 153: player.onError("YouTube couldn’t verify the app’s identity.")
                 default: player.onError("YouTube couldn’t play this video here.")
                 }

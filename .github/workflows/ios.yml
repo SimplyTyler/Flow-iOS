@@ -97,7 +97,7 @@ jobs:
           fi
           gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS dist/LICENSE.txt dist/Flow-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flow $version" \
-            --notes "Flow $version adds native search for YouTube videos and the YouTube Music catalog without signing in. YouTube streams use the embedded player. Imported files and supported direct links still support native playback, background audio and offline storage in Library → Downloads & files. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
+            --notes "Flow $version adds an in-app Safari watch page for videos that require sign-in or restrict embedded playback. Open Search for native YouTube and YouTube Music results. Streaming uses the YouTube player and availability varies by video. Imported files and supported direct links still support native playback, background audio and offline storage in Library → Downloads & files. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
           echo "SideStore source $feed" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve verified packages if publishing fails
         if: failure() && hashFiles('dist/SHA256SUMS') != ''

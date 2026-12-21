@@ -45,7 +45,7 @@ To **install manually**, save the [unsigned IPA](https://github.com/SimplyTyler/
 
 Open **Search**, enter a title or artist, then press **Search** on the keyboard. Select **YouTube Music** for **Songs** or **Music videos**. Tap a result to start playback. If asked, tap Play inside the YouTube player. No API key, file import or account setup is needed to browse public results.
 
-**Up next** puts your queue first, followed by search results and related videos. Turn on **Autoplay** there to continue automatically. If a creator restricts embedding, use **Open in YouTube**. If the public catalog is unavailable, choose **Open web results**.
+**Up next** puts your queue first, followed by search results and related videos. Turn on **Autoplay** there to continue automatically. If YouTube asks you to sign in or restricts the embed, tap **View watch page here** to use YouTube in a Safari window inside Flow, or **Open in YouTube**. Flow has no access to that Safari session. Signing in there does not sign in the embedded player. If the public catalog is unavailable, choose **Open web results**.
 
 ### Native playback and downloads
 

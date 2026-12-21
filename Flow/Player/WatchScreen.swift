@@ -5,6 +5,7 @@ struct WatchScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var generation = 0
+    @State private var watchPage = false
     @State private var finished = false
     @AppStorage("playNext") private var autoplay = false
     @Environment(\.scenePhase) private var phase
@@ -30,6 +31,7 @@ struct WatchScreen: View {
     private var player: some View {
         YouTubePlayer(
             videoID: video.id,
+            suspended: watchPage,
             start: resumeFrom,
             segments: sponsorBlock && loaded?.id == video.id ? loaded?.segments ?? [] : [],
             controls: controls,
@@ -41,7 +43,7 @@ struct WatchScreen: View {
                 if library.data.recordHistory { library.data.positions.removeValue(forKey: video.id) }
                 guard library.current?.id == video.id, !finished else { return }
                 finished = true
-                if autoplay, phase == .active, let next = nextVideo {
+                if autoplay, !watchPage, phase == .active, let next = nextVideo {
                     library.play(next, asMusic: library.isMusicSelection)
                 }
             },
@@ -72,10 +74,17 @@ struct WatchScreen: View {
                 Label(library.isSaved(video) ? "Saved" : "Save",
                       systemImage: library.isSaved(video) ? "bookmark.fill" : "bookmark")
             }
-            ShareLink(item: video.url)
+            ShareLink(item: video.url).labelStyle(.iconOnly)
             PlaylistButton(video: video).labelStyle(.iconOnly)
             Spacer()
-            Link("YouTube ↗", destination: video.url).accessibilityLabel("Open in YouTube")
+            Menu {
+                Button { watchPage = true } label: {
+                    Label("View watch page here", systemImage: "safari")
+                }
+                Link(destination: video.url) { Label("Open in YouTube", systemImage: "arrow.up.right.square") }
+            } label: {
+                Label("YouTube", systemImage: "chevron.down")
+            }
         }
         .font(.subheadline.bold())
     }
@@ -128,6 +137,11 @@ struct WatchScreen: View {
                             if let error {
                                 Label(error, systemImage: "exclamationmark.circle")
                                     .font(.callout)
+                                Button { watchPage = true } label: {
+                                    Label("View watch page here", systemImage: "safari")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.borderedProminent)
                                 HStack {
                                     Button("Retry player") {
                                         self.error = nil
@@ -155,6 +169,11 @@ struct WatchScreen: View {
             .navigationTitle(video.isShort == true ? "Shorts" : "Now playing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+        }
+        .fullScreenCover(isPresented: $watchPage) {
+            // Safari handles the entire page, including any account interaction.
+            // No sign-in data passes through the embedded player's bridge.
+            YouTubeBrowser(url: video.url).ignoresSafeArea()
         }
         .task(id: video.id) { await library.loadRelated(video.id) }
         .task(id: sponsorBlock ? video.id : "") {
