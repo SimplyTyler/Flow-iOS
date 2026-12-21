@@ -32,6 +32,11 @@ enum YouTube {
         return id
     }
 
+    static func shortID(_ input: String) -> String? {
+        guard webLink(input)?.path.hasPrefix("/shorts/") == true else { return nil }
+        return videoID(input)
+    }
+
     static func channelID(_ input: String) -> String? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if validChannelID(text) { return text }

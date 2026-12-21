@@ -37,6 +37,13 @@ final class Library: ObservableObject {
     }
     @Published private(set) var recommendations = [Video]()
     @Published private(set) var music = [Video]()
+    @Published private(set) var shorts = [Video]()
+    @Published var showShorts = !UserDefaults.standard.bool(forKey: "hideShorts") {
+        didSet {
+            UserDefaults.standard.set(!showShorts, forKey: "hideShorts")
+            scheduleRanking()
+        }
+    }
     @Published private(set) var rankingUnavailable = false
     private let ranker = FlowRanker()
     private var rankTask: Task<Void, Never>?
@@ -91,13 +98,14 @@ final class Library: ObservableObject {
     func videos(from channels: [Channel]) -> [Video] {
         var ids = Set<String>()
         return channels.flatMap { feeds[$0.id] ?? [] }
-            .filter { ids.insert($0.id).inserted }
+            .filter { (showShorts || $0.isShort != true) && ids.insert($0.id).inserted }
             .sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
     }
 
     func scheduleRanking() {
         rankTask?.cancel()
         let home = videos(from: sources)
+        shorts = AndroidFlow.orderShorts(home.filter { $0.isShort == true })
         let tracks = videos(from: Catalog.music)
         rankingUnavailable = false
         guard data.personalize else {
@@ -207,10 +215,11 @@ final class Library: ObservableObject {
         data.record(video, seconds: seconds, duration: duration)
     }
 
-    func openVideo(_ id: String, asMusic: Bool = false) {
+    func openVideo(_ id: String, asMusic: Bool = false, isShort: Bool = false) {
         linkTask?.cancel()
         let known = data.saved + data.history + data.queue + feeds.values.flatMap { $0 }
-        if let match = known.first(where: { $0.id == id }) {
+        if var match = known.first(where: { $0.id == id }) {
+            if isShort { match.isShort = true }
             play(match, asMusic: asMusic)
             return
         }
@@ -219,7 +228,9 @@ final class Library: ObservableObject {
             let result = try? await YouTube.metadata(for: id)
             guard !Task.isCancelled else { return }
             // oEmbed can fail independently of the player. Keep the watch link usable.
-            play(result ?? Video(id: id, title: "YouTube video", channel: "YouTube"), asMusic: asMusic)
+            var video = result ?? Video(id: id, title: "YouTube video", channel: "YouTube")
+            if isShort { video.isShort = true }
+            play(video, asMusic: asMusic)
         }
     }
 

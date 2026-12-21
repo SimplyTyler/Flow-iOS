@@ -40,6 +40,7 @@ private fun neuroVideo(item: dynamic, now: Double): Video {
         channelId = (item.channelID as? String)?.takeIf { it.isNotBlank() }
             ?: channel.trim().lowercase().ifEmpty { id },
         thumbnailUrl = "",
+        isShort = item.isShort as? Boolean ?: false,
         duration = (item.duration as? Double)?.toInt()?.coerceAtLeast(0) ?: 0,
         viewCount = 0,
         uploadDate = uploadAge(now, published),

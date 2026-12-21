@@ -8,6 +8,7 @@ const exportsByModule = {
   Music: ['flowMusic'],
   Theme: ['flowThemes'],
   Library: ['flowLibrary'],
+  Shorts: ['flowShorts'],
   Player: ['flowSegments', 'flowBranding']
 }
 for (const name of modules) {

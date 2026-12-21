@@ -15,6 +15,7 @@ struct HomeScreen: View {
 
     private var items: [Video] {
         if music { return library.music }
+        if selection == "shorts" && library.showShorts { return library.shorts }
         if selection == "latest" { return library.videos(from: library.sources) }
         guard let topic = Self.topics.first(where: { $0.id == selection }) else { return library.recommendations }
         return library.recommendations.filter(topic.matches)
@@ -43,6 +44,9 @@ struct HomeScreen: View {
                     if library.data.personalize {
                         chip("Latest", active: selection == "latest") { selection = "latest" }
                     }
+                    if library.showShorts {
+                        chip("Shorts", active: selection == "shorts") { selection = "shorts" }
+                    }
                     ForEach(Self.topics) { topic in
                         chip(topic.name, active: selection == topic.id) { selection = topic.id }
                     }
@@ -53,50 +57,61 @@ struct HomeScreen: View {
         }
     }
 
+    @ViewBuilder
+    private var continueWatching: some View {
+        if !music && selection.isEmpty && library.data.recordHistory {
+            let resume = library.data.history.filter {
+                library.data.positions[$0.id] != nil && (library.showShorts || $0.isShort != true)
+            }
+            if !resume.isEmpty {
+                Text("Continue watching").font(.headline)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(resume.prefix(8)) { video in
+                            Button { library.play(video) } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Thumbnail(video: video)
+                                    Text(video.title).font(.subheadline.bold()).lineLimit(2)
+                                }
+                                .frame(width: 184, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        HStack(spacing: 16) {
+            Image("FlowLogo").resizable().scaledToFit().frame(width: 36, height: 36).accessibilityHidden(true)
+            Text(music ? "Music" : "Flow").font(.system(.title, design: .rounded).weight(.bold))
+            Spacer()
+            Button(action: search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search")
+            Button(action: openSettings) { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+        }
+        .font(.title3.weight(.semibold))
+        .tint(colors.label)
+    }
+
     var body: some View {
         let videos = items
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 16) {
-                    Image("FlowLogo").resizable().scaledToFit().frame(width: 36, height: 36).accessibilityHidden(true)
-                    Text(music ? "Music" : "Flow").font(.system(.title, design: .rounded).weight(.bold))
-                    Spacer()
-                    Button(action: search) { Image(systemName: "magnifyingglass") }.accessibilityLabel("Search")
-                    Button(action: openSettings) { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
-                }
-                .font(.title3.weight(.semibold))
-                .tint(colors.label)
+                header
                 filters
                 if library.rankingUnavailable {
                     Text("Some recommendations are unavailable. Recent uploads are shown instead.")
                         .font(.caption).foregroundColor(colors.subtle)
                 }
 
-                if !music && selection.isEmpty && library.data.recordHistory {
-                    let resume = library.data.history.filter { library.data.positions[$0.id] != nil }
-                    if !resume.isEmpty {
-                        Text("Continue watching").font(.headline)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(alignment: .top, spacing: 14) {
-                                ForEach(resume.prefix(8)) { video in
-                                    Button { library.play(video) } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            Thumbnail(video: video)
-                                            Text(video.title).font(.subheadline.bold()).lineLimit(2)
-                                        }
-                                        .frame(width: 184, alignment: .leading)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                }
-
+                continueWatching
                 if let top = videos.first {
                     Spotlight(video: top, asMusic: music)
                     HStack {
-                        if videos.count > 1 { Text(music ? "More music" : "More to explore").font(.title2.bold()) }
+                        if videos.count > 1 { Text(moreTitle).font(.title2.bold()) }
                         Spacer()
                         if library.refreshing { ProgressView() }
                     }
@@ -124,8 +139,14 @@ struct HomeScreen: View {
         .background(colors.background.ignoresSafeArea())
         .foregroundColor(colors.label)
         .onChange(of: library.data.personalize) { _ in selection = "" }
+        .onChange(of: library.showShorts) { if !$0 && selection == "shorts" { selection = "" } }
         .refreshable { await library.refresh() }
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var moreTitle: String {
+        if music { return "More music" }
+        return selection == "shorts" ? "More Shorts" : "More to explore"
     }
 }
 
@@ -222,6 +243,9 @@ struct Credit: View {
     let video: Video
     var body: some View {
         HStack(spacing: 4) {
+            if video.isShort == true {
+                Image(systemName: "rectangle.portrait.fill").accessibilityLabel("Short")
+            }
             Text(video.channel)
             if let date = video.published {
                 Text("·")

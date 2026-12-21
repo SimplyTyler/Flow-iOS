@@ -31,6 +31,7 @@ struct RootView: View {
     @State private var request: SearchRequest?
     @State private var selectedID: String?
     @State private var selectedMusic = false
+    @State private var selectedShort = false
     @State private var searchMusic = false
     @State private var showSettings = false
     @State private var tab = 0
@@ -57,17 +58,21 @@ struct RootView: View {
         .sheet(item: $request, onDismiss: {
             if let id = selectedID {
                 selectedID = nil
-                library.openVideo(id, asMusic: selectedMusic)
+                library.openVideo(id, asMusic: selectedMusic, isShort: selectedShort)
             }
         }) { search in
-            YouTubeSearch(query: search.query, music: search.music) { id in
+            YouTubeSearch(query: search.query, music: search.music) { id, isShort in
                 selectedID = id
+                selectedShort = isShort
                 selectedMusic = search.music
                 request = nil
             }
         }
-        .sheet(item: $library.current, onDismiss: { library.scheduleRanking() }) { video in
-            WatchScreen(video: video)
+        .sheet(isPresented: Binding(
+            get: { library.current != nil },
+            set: { if !$0 { library.current = nil } }
+        ), onDismiss: { library.scheduleRanking() }) {
+            PlayingSheet()
         }
         .alert("Flow", isPresented: Binding(
             get: { library.issue != nil },
@@ -76,6 +81,16 @@ struct RootView: View {
             Button("OK", role: .cancel) { library.issue = nil }
         } message: {
             Text(library.issue ?? "")
+        }
+    }
+}
+
+private struct PlayingSheet: View {
+    @EnvironmentObject private var library: Library
+
+    var body: some View {
+        if let video = library.current {
+            WatchScreen(video: video).id(video.id)
         }
     }
 }
@@ -104,6 +119,7 @@ struct Preferences: View {
                             Text(item.name).tag(item.id)
                         }
                     }
+                    Toggle("Show Shorts in feeds", isOn: $library.showShorts)
                 }
                 Section {
                     Toggle("SponsorBlock", isOn: $sponsorBlock)

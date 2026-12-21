@@ -106,7 +106,7 @@ private struct PlaylistScreen: View {
                     EmptyPanel(icon: "text.badge.plus", title: "Add videos",
                                detail: "Choose Playlists from any video’s menu, then select this playlist.")
                 }
-                ForEach(list.videos) { video in VideoRow(video: video) }
+                ForEach(list.videos) { video in VideoRow(video: video, asMusic: list.isMusic) }
                     .onMove { offsets, target in
                         library.data.editPlaylist(id) { $0.videos.move(fromOffsets: offsets, toOffset: target) }
                     }

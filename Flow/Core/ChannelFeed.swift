@@ -7,6 +7,7 @@ import FoundationXML
 final class ChannelFeed: NSObject, XMLParserDelegate {
     private struct Entry {
         var videoID = ""
+        var shortID: String?
         var channelID = ""
         var title = ""
         var author = ""
@@ -51,6 +52,10 @@ final class ChannelFeed: NSObject, XMLParserDelegate {
         path.append(elementName)
         text = ""
         if path == ["feed", "entry"] { entry = Entry() }
+        if path == ["feed", "entry", "link"], attributeDict["rel"] == "alternate",
+           let href = attributeDict["href"] {
+            entry.shortID = YouTube.shortID(href)
+        }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
@@ -94,6 +99,7 @@ final class ChannelFeed: NSObject, XMLParserDelegate {
               YouTube.videoID(entry.videoID) == entry.videoID,
               ids.insert(entry.videoID).inserted else { return }
         videos.append(Video(id: entry.videoID, title: entry.title, channel: author,
-                            channelID: channelID, published: entry.published))
+                            channelID: channelID, published: entry.published,
+                            isShort: entry.shortID == entry.videoID ? true : nil))
     }
 }

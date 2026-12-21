@@ -6,7 +6,7 @@ import WebKit
 struct YouTubeSearch: View {
     let query: String
     let music: Bool
-    let onSelect: (String) -> Void
+    let onSelect: (String, Bool) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var showSafari = false
@@ -74,7 +74,7 @@ private struct SearchSafari: UIViewControllerRepresentable {
 
 private struct SearchResults: UIViewRepresentable {
     let url: URL
-    let onSelect: (String) -> Void
+    let onSelect: (String, Bool) -> Void
     @Binding var loading: Bool
     @Binding var failed: Bool
 
@@ -126,7 +126,7 @@ private struct SearchResults: UIViewRepresentable {
         func selectVideo(_ url: URL, in webView: WKWebView) -> Bool {
             guard observation != nil, let id = YouTube.videoID(url.absoluteString) else { return false }
             stop(webView)
-            results.onSelect(id)
+            results.onSelect(id, YouTube.shortID(url.absoluteString) == id)
             return true
         }
 

@@ -6,13 +6,15 @@ struct Video: Identifiable, Codable, Hashable, Sendable {
     let channel: String
     let channelID: String?
     let published: Date?
+    var isShort: Bool?
 
-    init(id: String, title: String, channel: String, channelID: String? = nil, published: Date? = nil) {
+    init(id: String, title: String, channel: String, channelID: String? = nil, published: Date? = nil, isShort: Bool? = nil) {
         self.id = id
         self.title = title
         self.channel = channel
         self.channelID = channelID
         self.published = published
+        self.isShort = isShort
     }
 
     var url: URL { YouTube.watchURL(for: id) }

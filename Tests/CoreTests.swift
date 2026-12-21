@@ -103,6 +103,7 @@ enum CoreTests {
           <author><name>Fallback channel</name></author>
           <entry>
             <y:videoId>\(videoID)</y:videoId><y:channelId>\(channelID)</y:channelId>
+            <link rel="alternate" href="https://www.youtube.com/watch?v=\(videoID)"/>
             <title>Birds &amp; bees</title><author><name>A &amp; B</name></author>
             <published>1970-01-01T01:00:00+01:00</published>
             <media:group><media:title>Ignored</media:title></media:group>
@@ -114,6 +115,7 @@ enum CoreTests {
             <title>Other channel</title>
           </entry>
           <entry>
+            <link rel="alternate" href="https://www.youtube.com/shorts/11111111111"/>
             <y:videoId>11111111111</y:videoId><title><![CDATA[Song <3]]></title>
             <published>1970-01-01T00:00:00.250Z</published>
           </entry>
@@ -125,6 +127,8 @@ enum CoreTests {
         precondition(videos[0].published == Date(timeIntervalSince1970: 0))
         precondition(videos[1].title == "Song <3" && videos[1].channel == "Fallback channel")
         precondition(videos[1].channelID == channelID)
+        precondition(videos[0].isShort == nil && videos[1].isShort == true)
+        precondition(YouTube.shortID("https://example.org/shorts/11111111111") == nil)
         precondition(abs((videos[1].published?.timeIntervalSince1970 ?? -1) - 0.25) < 0.001)
 
         let empty = #"<feed xmlns="http://www.w3.org/2005/Atom"/>"#

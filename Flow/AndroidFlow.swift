@@ -26,6 +26,20 @@ final class AndroidFlow {
         foreground?.invoke(name, input: input)
     }
 
+    static func orderShorts(_ videos: [Video]) -> [Video] {
+        struct Reel: Encodable {
+            let id: String
+            let channelID: String?
+        }
+        guard videos.count > 1 else { return videos }
+        let items = videos.map { Reel(id: $0.id, channelID: $0.channelID) }
+        guard let bytes = call("flowShorts", input: ["items": items]),
+              let ids = try? JSONDecoder().decode([String].self, from: bytes) else { return videos }
+        var lookup = Dictionary(videos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = ids.compactMap { lookup.removeValue(forKey: $0) }
+        return lookup.isEmpty ? ordered : videos
+    }
+
     func invoke<T: Encodable>(_ name: String, input: T) -> Data? {
         guard let payload = try? JSONEncoder().encode(input),
               let json = String(data: payload, encoding: .utf8) else { return nil }
@@ -59,6 +73,7 @@ actor FlowRanker {
         let title: String
         let channel: String
         let channelID: String?
+        let isShort: Bool
         let published: Double?
         let fraction: Double?
         let duration: Double?
@@ -69,6 +84,7 @@ actor FlowRanker {
             title = video.title
             channel = video.channel
             channelID = video.channelID
+            isShort = video.isShort == true
             published = video.published?.timeIntervalSince1970
             fraction = event?.fraction
             duration = event?.duration

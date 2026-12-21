@@ -73,7 +73,8 @@ struct SearchScreen: View {
         guard !query.isEmpty, !library.loadingLink else { return }
         editing = false
         if query.contains("/"), let id = YouTube.videoID(query) {
-            library.openVideo(id, asMusic: music || URL(string: query)?.host == "music.youtube.com")
+            library.openVideo(id, asMusic: music || URL(string: query)?.host == "music.youtube.com",
+                              isShort: YouTube.shortID(query) == id)
         } else {
             request = SearchRequest(query: query, music: music)
         }
@@ -91,7 +92,7 @@ struct ChannelLink: View {
                     Button(library.follows(channel) ? "Unfollow" : "Follow") { library.toggleFollow(channel) }
                 }
                 Section("Latest uploads") {
-                    let videos = library.feeds[channel.id] ?? []
+                    let videos = library.videos(from: [channel])
                     if videos.isEmpty {
                         if library.refreshing { ProgressView() }
                         else { Button("Refresh feed") { Task { await library.refresh() } } }

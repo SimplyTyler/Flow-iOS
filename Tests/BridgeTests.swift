@@ -25,6 +25,11 @@ enum BridgeTests {
             precondition(values?.count == count)
         }
         let options = runtime.invoke("flowSegments", input: [String: String]())!
+        let reels = [["id": "a", "channelID": "1"], ["id": "b", "channelID": "1"],
+                     ["id": "c", "channelID": "1"], ["id": "d", "channelID": "2"]]
+        let order = runtime.invoke("flowShorts", input: ["items": reels])!
+        let ordered = try JSONDecoder().decode([String].self, from: order)
+        precondition(ordered == ["a", "b", "d", "c"])
         let categories = try JSONSerialization.jsonObject(with: options) as? [String: Any]
         precondition(categories?["categories"] != nil)
         let branded = runtime.invoke("flowBranding", input: [

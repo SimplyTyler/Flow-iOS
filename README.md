@@ -18,13 +18,16 @@ The source and [unsigned IPA](https://github.com/SimplyTyler/Flow-iOS/releases/l
 
 The build checks out [Flow-Tube/Flow at e3c0725](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596) under `Vendor/Flow`. The [port adapters](Port) compile selected Kotlin sources from that checkout into an offline JavaScriptCore module using Kotlin/JS. No third-party iOS port or prebuilt IPA is used.
 
+The [porting notes](PORTING.md) list all 36 upstream Kotlin inputs, the changes needed for iOS and the differences from Android.
+
 - **Home** ranks public uploads from followed channels and a starter selection with FlowNeuro. Explore Flow's topics, switch to Latest or resume a video.
+- **Shorts** on Home uses Flow's channel ordering. Open a Short in portrait, move between clips or hide Shorts from feeds in Settings.
 - **Music** uses MusicBrain for Quick picks, Discover, Radio, On repeat and Daily mix. New tracks come from a small starter catalog. History powers personalized mixes.
 - **Search** filters your library, opens YouTube or YouTube Music search, and accepts YouTube video links. Follow a channel by its UC ID or channel link.
 - **Library** supports saved videos, queue, history, playlists and single-file imports. Choose the import button in Library for Flow playlist JSON or NewPipe subscription JSON. Watch later imports merge into Saved. Channels without a UC ID are skipped.
 - **Settings** offers Flow's 26 built-in palettes with light, dark and AMOLED variants. Optional SponsorBlock and DeArrow features use Flow's segment and branding logic.
 
-SwiftUI replaces Jetpack Compose. WebKit hosts the YouTube embedded player and web search. Public channel feeds and oEmbed supply metadata. Videos that prohibit embedding may require opening YouTube. This version lacks the Android media pipeline, downloads, background audio, account sync, native comments, a dedicated Shorts player and full Android recommendation inputs.
+SwiftUI replaces Jetpack Compose. WebKit hosts the YouTube embedded player and web search. Public channel feeds and oEmbed supply metadata. Videos that prohibit embedding may require opening YouTube. This version lacks the Android media pipeline, downloads, background audio, account sync, native comments, infinite Shorts discovery and full Android recommendation inputs.
 
 ## Privacy
 

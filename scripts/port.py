@@ -16,7 +16,7 @@ BUILD = ROOT / "build"
 PIN = "e3c0725cd3d94a1a1cb802499f0de82ebeb81596"
 VERSION = "2.4.10"
 DIGEST = "473dd66c7a3ef4b182065b3da670466c1bf2773a9dbb0ed8b33a39fe9d4f876d"
-MODULES = ("Neuro", "Music", "Player", "Theme", "Library")
+MODULES = ("Neuro", "Music", "Player", "Theme", "Library", "Shorts")
 
 
 def compiler():
