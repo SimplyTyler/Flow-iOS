@@ -1,0 +1,43 @@
+name: Official Flow Android reference
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-reference.yml'
+      - '.github/reference/android.py'
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 19
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify published upstream 3.0.5 APK
+        run: |
+          curl -fLSs --retry 2 -o flow.apk https://github.com/Flow-Tube/Flow/releases/download/v3.0.5/flow.apk
+          echo 'a8feea8672ab6a088f0d074c2ae603d8a0c916a2758b7af0744c6352024e9a70  flow.apk' | sha256sum -c -
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --print-certs flow.apk | grep -i 4322294ed4caa2d4294140095818080ffe8acc1fbe3cdc76107df45c5286be40
+      - name: Launch official app on a clean Pixel
+        timeout-minutes: 15
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sudo chown "$(id -un)" /dev/kvm
+          sdkmanager --install "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" >/dev/null
+          echo no | avdmanager create avd --name reference --device pixel_6 -k 'system-images;android-34;google_apis;x86_64'
+          emulator -avd reference -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 2 > emulator.log 2>&1 &
+          timeout 260 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done' || { tail -45 emulator.log; exit 1; }
+          adb shell input keyevent 82
+          adb shell cmd uimode night yes
+          adb install flow.apk
+          adb shell monkey -p io.github.aedev.flow -c android.intent.category.LAUNCHER 1
+          python3 .github/reference/android.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-android
+          path: reference/
+          retention-days: 3
