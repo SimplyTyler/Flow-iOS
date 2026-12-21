@@ -17,6 +17,11 @@ enum NativePolicy {
         var count: Int?
         var current: Int?
         var loop: Bool?
+        var speed: Double?
+        var normalMusic: Bool?
+        var fps: Int?
+        var height: Int?
+        var codec: String?
     }
 
     private static func result<T: Decodable>(_ request: Request, as type: T.Type) -> T? {
@@ -55,6 +60,23 @@ enum NativePolicy {
         let request = Request(action: "next", count: count, current: current, loop: loop)
         guard let index = result(request, as: Int.self), index >= 0, index < count else { return nil }
         return index
+    }
+
+    static func playbackRate(music: Bool) -> Double {
+        let prefs = UserDefaults.standard
+        let speed = prefs.double(forKey: "playbackSpeed")
+        let rate = speed.isFinite && (0.5...2.0).contains(speed) ? speed : 1
+        let normal = prefs.bool(forKey: "musicAtNormalSpeed")
+        let request = Request(action: "speed", audio: music, speed: rate, normalMusic: normal)
+        return result(request, as: Double.self) ?? (music && normal ? 1 : rate)
+    }
+
+    static func quality(height: Int, fps: Int) -> String {
+        result(Request(action: "quality", fps: fps, height: height), as: String.self) ?? "\(height)p"
+    }
+
+    static func codec(_ key: String) -> String {
+        result(Request(action: "codec", codec: key), as: String.self) ?? key.uppercased()
     }
 
     static func shuffle(count: Int, current: Int) -> [Int] {

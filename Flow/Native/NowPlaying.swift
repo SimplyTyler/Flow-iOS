@@ -96,6 +96,8 @@ struct NativeNowPlaying: View {
     @Environment(\.flowColors) private var colors
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing: Double?
+    @State private var showFormats = false
+    @AppStorage("seekInterval") private var seekInterval = 10
     let asset: MediaAsset
 
     private var item: MediaAsset { media.assets.first { $0.id == asset.id } ?? asset }
@@ -143,6 +145,10 @@ struct NativeNowPlaying: View {
                             }
                             .accessibilityLabel("Repeat queue")
                             .accessibilityValue(playback.repeatAll ? "On" : "Off")
+                            Button { showFormats = true } label: {
+                                Image(systemName: "waveform.path.ecg").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Playback information")
                             Spacer()
                             if let id = asset.videoID {
                                 Link("Open in YouTube", destination: YouTube.watchURL(for: id))
@@ -157,6 +163,9 @@ struct NativeNowPlaying: View {
             }
             .background(colors.background.ignoresSafeArea())
             .foregroundColor(colors.label)
+            .sheet(isPresented: $showFormats) {
+                NativeFormatSheet(player: playback.player)
+            }
             .navigationTitle("Now playing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -216,10 +225,10 @@ struct NativeNowPlaying: View {
             Button(action: playback.previous) { Image(systemName: "backward.end.fill").frame(width: 42, height: 46) }
                 .accessibilityLabel("Previous").disabled(!playback.canPrevious)
             Spacer(minLength: 0)
-            Button { playback.seek(to: playback.seconds - 10) } label: {
-                Image(systemName: "gobackward.10").frame(width: 42, height: 46)
+            Button { playback.seek(to: playback.seconds - Double(seekInterval)) } label: {
+                Image(systemName: "gobackward.\(seekInterval)").frame(width: 42, height: 46)
             }
-            .accessibilityLabel("Back 10 seconds").disabled(playback.duration <= 0)
+            .accessibilityLabel("Back \(seekInterval) seconds").disabled(playback.duration <= 0)
             Spacer(minLength: 0)
             Button(action: playback.toggle) {
                 Image(systemName: playback.playing ? "pause.fill" : "play.fill")
@@ -228,10 +237,10 @@ struct NativeNowPlaying: View {
             }
             .accessibilityLabel(playback.playing ? "Pause" : "Play")
             Spacer(minLength: 0)
-            Button { playback.seek(to: playback.seconds + 10) } label: {
-                Image(systemName: "goforward.10").frame(width: 42, height: 46)
+            Button { playback.seek(to: playback.seconds + Double(seekInterval)) } label: {
+                Image(systemName: "goforward.\(seekInterval)").frame(width: 42, height: 46)
             }
-            .accessibilityLabel("Forward 10 seconds").disabled(playback.duration <= 0)
+            .accessibilityLabel("Forward \(seekInterval) seconds").disabled(playback.duration <= 0)
             Spacer(minLength: 0)
             Button(action: playback.next) { Image(systemName: "forward.end.fill").frame(width: 42, height: 46) }
                 .accessibilityLabel("Next").disabled(!playback.canNext)

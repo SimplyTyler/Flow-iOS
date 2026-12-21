@@ -223,10 +223,18 @@ private struct ResultReader {
         let clocks = times.compactMap { $0.text("text") } + stamps
         let duration = card.text("lengthText") ?? clocks.first { $0.contains(":") }
         let fallback = short ? "YouTube Shorts" : "YouTube"
-        page.videos.append(Video(id: id, title: title, channel: author.name ?? fallback,
-                                 channelID: author.id, isShort: short ? true : nil))
-        page.details[id] = YouTubeResults.Detail(duration: live ? nil : duration, views: views,
-                                                published: published, captions: captions, live: live)
+        var video = Video(id: id, title: title, channel: author.name ?? fallback,
+                          channelID: author.id, isShort: short ? true : nil)
+        let channel = card.node("channelThumbnailSupportedRenderers", "channelThumbnailWithLinkRenderer",
+                                "thumbnail").rows("thumbnails")
+        let avatar = lockup.node("image", "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image").rows("sources")
+        let icon = (channel + avatar + card.node("channelThumbnail").rows("thumbnails")).last
+        video.avatarURL = Video.avatar(icon?.string("url"))
+        let detail = YouTubeResults.Detail(duration: live ? nil : duration, views: views,
+                                           published: published, captions: captions, live: live)
+        video.apply(detail)
+        page.details[id] = detail
+        page.videos.append(video)
     }
 
     private func byline(_ card: ResultNode, lockup: ResultNode, parts: [ResultNode]) -> (name: String?, id: String?) {

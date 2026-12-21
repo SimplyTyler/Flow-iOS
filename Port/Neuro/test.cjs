@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 
-module.exports = function(flowNeuro) {
+module.exports = function(flowNeuro, flowImpression, flowTaste) {
   const now = 1766570400
   const item = (id, title, channel = id) => ({ id, title, channel, channelID: channel, published: now - 7200 })
   const rank = (candidates, extra) => JSON.parse(flowNeuro(JSON.stringify({
@@ -27,4 +27,38 @@ module.exports = function(flowNeuro) {
   assert.deepEqual(rank([stars, moon, food], { history }).slice(0, 2), ['two', 'one'])
   const words = [item('cn', '中國美食和火鍋'), item('jp', '日本語の勉強'), item('hi', 'भारतीय संगीत')]
   assert.deepEqual(rank(words, { history }).sort(), ['cn', 'hi', 'jp'])
+
+  // Flow counts a repeated appearance only after 30 minutes. One sighting
+  // hides a card for six hours in a deep pool; two hide it even in a thin one.
+  const shown = (showCount, seconds) => ({id: stars.id, showCount, lastShown: now - seconds})
+  const count = previous => JSON.parse(flowImpression(JSON.stringify({id: stars.id, now, previous})))
+  assert.equal(count(undefined), 1)
+  assert.equal(count(shown(1, 1799)), 0)
+  assert.equal(count(shown(1, 1800)), 2)
+  const deep = [stars, food, ...Array.from({length: 28}, (_, i) => item('nature' + i, 'Nature footage ' + i))]
+  assert.ok(!rank(deep, { impressions: [shown(1, 3600)] }).includes(stars.id))
+  assert.ok(rank(deep, { impressions: [shown(1, 6 * 3600)] }).includes(stars.id))
+  assert.ok(rank([food, stars], { impressions: [shown(1, 60)] }).includes(stars.id))
+  assert.deepEqual(rank([food, stars], { impressions: [shown(2, 59 * 3600)] }), [food.id])
+  assert.ok(rank([food, stars], { impressions: [shown(2, 60 * 3600)] }).includes(stars.id))
+  assert.deepEqual(rank(deep, { seed: 2 }), rank(deep, { seed: 2 }))
+  assert.notDeepEqual(rank(deep, { seed: 2 }), rank(deep, { seed: 3 }))
+  for (const signal of [{ blockedTopics: ['astronomy'] }, { blockedChannels: ['Observatory'] }, { dismissed: [moon] }]) {
+    assert.deepEqual(rank([food, stars, moon], signal), [food.id])
+  }
+  const oldMark = { ...moon, played: now - 15 * 86400 }
+  assert.deepEqual(rank([food, stars, moon], { dismissed: [oldMark] }).sort(), [food.id, stars.id].sort())
+  assert.deepEqual(rank([food, stars], { disliked: [stars] }), [food.id])
+  assert.equal(rank([food, stars], { preferredTopics: ['astronomy'] })[0], stars.id)
+  assert.equal(rank([food, stars], { liked: [moon] })[0], stars.id)
+  assert.equal(rank([stars, food], { history, repetitive: [stars] })[0], food.id)
+  assert.equal(rank([stars, food], { history, repetitive: [{ ...stars, played: now - 8 * 86400 }] })[0], stars.id)
+  assert.equal(rank([{ ...food, duration: 40000 }, stars])[0], stars.id)
+  const chart = JSON.parse(flowTaste(JSON.stringify({ now, hour: 10, history })))
+  assert.equal(chart.persona, 'INITIATE')
+  assert.ok(Math.abs(chart.maturity - history.length / 250) < 1e-6)
+  for (const axis of [chart.profile, chart.now]) {
+    assert.equal(axis.length, 5)
+    assert.ok(axis.every(value => value >= 0 && value <= 1))
+  }
 }

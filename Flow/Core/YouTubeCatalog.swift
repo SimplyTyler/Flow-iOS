@@ -46,7 +46,11 @@ enum YouTubeCatalog {
 
     private static let version = Version()
     private static var language: String { Locale.preferredLanguages.first?.components(separatedBy: "-").first ?? "en" }
-    private static var country: String { Locale.current.region?.identifier ?? "US" }
+    static var country: String {
+        if let country = UserDefaults.standard.string(forKey: "contentCountry"), country.count == 2,
+           country.allSatisfy({ $0.isASCII && $0.isLetter }) { return country.uppercased() }
+        return Locale.current.region?.identifier ?? "US"
+    }
 
     static func request(path: String, fields: [String: String], version: String) throws -> URLRequest {
         guard ["search", "next", "browse"].contains(path),
@@ -107,6 +111,11 @@ enum YouTubeCatalog {
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = components.url else { throw YouTube.LookupError.invalidResponse }
         return URLRequest(url: url, timeoutInterval: 9)
+    }
+
+    static func watchData(_ fields: [String: String]) async throws -> Data {
+        let req = try await request(path: "next", fields: fields, version: version.current())
+        return try await load(req)
     }
 
     static func related(to id: String) async throws -> YouTubeResults {

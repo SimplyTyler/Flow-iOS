@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const [, , file, ...modules] = process.argv
 const core = vm.runInNewContext(fs.readFileSync(file, 'utf8') + '\n;AndroidFlow', {})
 const exportsByModule = {
-  Neuro: ['flowNeuro'],
+  Neuro: ['flowNeuro', 'flowImpression', 'flowTaste'],
   Music: ['flowMusic'],
   Theme: ['flowThemes'],
   Library: ['flowLibrary'],

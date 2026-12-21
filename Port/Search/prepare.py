@@ -51,3 +51,10 @@ adapt("SearchSuggestionPolicy", lambda source:
 adapt("YouTubeSearchParams", params)
 adapt("ProtobufWriter", writer)
 adapt("SearchFolding", folding)
+
+# Android's SettingEntry holds Compose resource IDs. On iOS each hit carries
+# the Swift page identifier. Kotlin/JS uses Unicode's punctuation category.
+adapt("SettingsSearch", lambda source:
+      source.replace("import io.github.aedev.flow.ui.components.settings.SettingEntry\n", "")
+            .replace("val entry: SettingEntry,", "val entry: String,")
+            .replace(r"\\p{Punct}", r"\\p{P}"))

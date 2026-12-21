@@ -15,3 +15,15 @@ app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroSpecificity.kt
 app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroText.kt
 app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroTopicCatalog.kt
 app/src/main/java/io/github/aedev/flow/data/recommendation/RankTrace.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/FeedImpressionLedger.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/ChannelMatch.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroCooldown.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/NeuroCardSubject.kt
+app/src/main/java/io/github/aedev/flow/data/recommendation/FeedExclusions.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeLaneMix.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeFeedRanking.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeFeedMixer.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeSubjectSpacing.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeFeedAssembly.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/home/HomeFeedFilters.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/settings/taste/TasteViewModel.kt

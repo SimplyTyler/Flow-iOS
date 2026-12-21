@@ -19,6 +19,37 @@ enum BridgeTests {
             let ids = try JSONDecoder().decode([String].self, from: bytes)
             precondition(ids == sample.map(\.id))
         }
+        let tasteData = runtime.invoke("flowTaste", input: Batch(candidates: []))!
+        let taste = try JSONDecoder().decode(FlowTaste.self, from: tasteData)
+        precondition(taste.persona == "INITIATE" && taste.maturity == 0)
+        precondition(taste.profile.count == 5 && taste.now.count == 5)
+        let card = sample[0]
+        let sighting = FeedImpression(id: card.id, source: "discovery", lastShown: 10, showCount: 1)
+        struct Dwell: Encodable {
+            let id: String
+            let previous: FeedImpression
+            let now: Double
+        }
+        for (time, expected) in [(1809.0, 0), (1810.0, 2)] {
+            let payload = Dwell(id: card.id, previous: sighting, now: time)
+            let count = try JSONDecoder().decode(Int.self, from: runtime.invoke("flowImpression", input: payload)!)
+            precondition(count == expected)
+        }
+        var library = CollectionState()
+        library.toggleLike(card)
+        library.toggleDislike(card)
+        precondition(library.likedVideos?.isEmpty == true && !library.allowsRecommendation(card))
+        library.toggleDislike(card)
+        library.dismissRecommendation(card)
+        library.impressions = [card.id: sighting]
+        let restored = try JSONDecoder().decode(CollectionState.self, from: JSONEncoder().encode(library))
+        precondition(!restored.allowsRecommendation(card) && restored.impressions?[card.id]?.showCount == 1)
+        library.restoreRecommendation(card)
+        precondition(library.allowsRecommendation(card))
+        library.blockRecommendations(from: card)
+        precondition(!library.allowsRecommendation(Video(id: "abcdefg1234", title: "Orbit", channel: " nasa ")))
+        library.clearRecommendationFeedback()
+        precondition(library.impressions == nil && library.allowsRecommendation(card))
         for (name, count) in [("flowThemes", 26), ("flowTopics", 10)] {
             let bytes = runtime.invoke(name, input: "")!
             let values = try JSONSerialization.jsonObject(with: bytes) as? [Any]

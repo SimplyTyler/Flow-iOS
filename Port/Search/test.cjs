@@ -30,4 +30,15 @@ module.exports = function (flowSearch) {
   assert.deepEqual(run('suggestions', {history, items: ['NEWS   live', 'NASA', 'news today']}), ['news today'])
   assert.deepEqual(run('local', {items: ['Café in Lisbon on a TRAM', 'A café', '音楽'], query: 'tram cafe'}), [0])
   assert.deepEqual(run('local', {items: ['映画 予告編', '映画', '音楽'], query: '予告編 映画'}), [0])
+  const entries = [
+    {id: 'feeds', title: 'Feeds', group: 'Watching', keywords: ['music history']},
+    {id: 'privacy', title: 'History & privacy', group: 'Your data', keywords: ['search']},
+    {id: 'music', title: 'Music', group: 'Watching', summary: 'History, café'}
+  ]
+  const settings = query => run('settings', {query, entries})
+  assert.deepEqual(settings('hist'), ['privacy', 'feeds', 'music'])
+  assert.deepEqual(settings('watching...cafe'), ['music'])
+  assert.deepEqual(settings('search-privacy'), ['privacy'])
+  assert.deepEqual(settings('   '), [])
+  assert.deepEqual(settings('privacy impossible'), [])
 }

@@ -140,6 +140,18 @@ jobs:
             xcrun simctl io "$DEVICE" screenshot "search-$phase.png" || echo "::warning::Could not capture $phase search."
             xcrun simctl terminate "$DEVICE" "$app" || true
           done
+      - name: Compare Flow screens with the Android reference
+        run: |
+          set -euo pipefail
+          app=io.github.simplytyler.flow
+          xcrun simctl ui "$DEVICE" appearance dark
+          for screen in 4 3 2 settings onboarding; do
+            pid="$(SIMCTL_CHILD_FLOW_SCREEN_TEST="$screen" xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"
+            if [[ "$screen" == "4" ]]; then sleep 13; else sleep 6; fi
+            kill -0 "$pid"
+            xcrun simctl io "$DEVICE" screenshot "screen-$screen.png"
+            xcrun simctl terminate "$DEVICE" "$app"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -148,4 +160,5 @@ jobs:
             home-*.png
             native-player.png
             search-*.png
+            screen-*.png
           retention-days: 3

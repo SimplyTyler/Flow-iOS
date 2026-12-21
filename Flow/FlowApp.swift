@@ -14,8 +14,9 @@ struct FlowApp: App {
     @StateObject private var media = MediaStore.shared
     @StateObject private var playback = NativePlayback()
     @Environment(\.scenePhase) private var phase
-    @AppStorage("appearance") private var appearance = 0
-    @AppStorage("palette") private var palette = "default"
+    @AppStorage("appearance") private var appearance = 3
+    @AppStorage("palette") private var palette = "yin-yang"
+    @AppStorage("deepFlowUntil") private var privateUntil = 0.0
     @AppStorage("nativeBackground") private var background = true
 
     var body: some Scene {
@@ -29,7 +30,7 @@ struct FlowApp: App {
                 .preferredColorScheme(appearance == 0 ? nil : (appearance == 1 ? .light : .dark))
                 .tint(colors.primary)
                 .onAppear {
-                    playback.recordHistory = library.data.recordHistory
+                    playback.recordHistory = library.data.recordHistory && !DeepFlow.active
                     library.openCopy = { [weak media, weak playback] video in
                         guard let playback else { return false }
                         if UserDefaults.standard.object(forKey: "preferCopies") as? Bool != false,
@@ -41,7 +42,15 @@ struct FlowApp: App {
                         return false
                     }
                 }
-                .onChange(of: library.data.recordHistory) { playback.recordHistory = $0 }
+                .onChange(of: library.data.recordHistory) { playback.recordHistory = $0 && !DeepFlow.active }
+                .task(id: privateUntil) {
+                    library.scheduleRanking()
+                    playback.recordHistory = library.data.recordHistory && !DeepFlow.active
+                    let delay = privateUntil - Date().timeIntervalSince1970
+                    guard delay > 0, delay < 86400 * 7 else { return }
+                    do { try await Task.sleep(nanoseconds: UInt64(delay * 1e9) + 100_000_000) } catch { return }
+                    if !DeepFlow.active { privateUntil = 0 }
+                }
                 .onChange(of: phase) { newPhase in
                     if newPhase != .active { library.flush() }
                     playback.setBackground(newPhase == .background)
@@ -70,39 +79,91 @@ struct RootView: View {
     @State private var searchMusic = false
     @State private var showSettings = false
     @State private var tab = 0
+    @State private var searching = false
+    @State private var onboarding = false
+    @AppStorage("completedSetup") private var completedSetup = false
+    @AppStorage("contentCountry") private var country = ""
+    @Environment(\.flowColors) private var colors
 
     init() {
+        let first = UserDefaults.standard.integer(forKey: "startTab")
+        _tab = State(initialValue: [0, 2, 3, 4, 5].contains(first) ? first : 0)
+        _searching = State(initialValue: first == 1)
         #if DEBUG && targetEnvironment(simulator)
         if let phase = ProcessInfo.processInfo.environment["FLOW_SEARCH_TEST"] {
-            _tab = State(initialValue: 1)
+            _searching = State(initialValue: true)
             _searchMusic = State(initialValue: phase == "music")
+        }
+        if let screen = ProcessInfo.processInfo.environment["FLOW_SCREEN_TEST"] {
+            _tab = State(initialValue: Int(screen) ?? 0)
+            _showSettings = State(initialValue: screen == "settings")
         }
         #endif
     }
 
-    var body: some View {
+    private func search(_ music: Bool = false) {
+        searchMusic = music
+        searching = true
+    }
+
+    private var pages: some View {
         TabView(selection: $tab) {
             NavigationStack {
-                HomeScreen(music: false, openSettings: { showSettings = true }, search: { searchMusic = false; tab = 1 })
-            }
-            .withAudioBar()
-            .tabItem { Label("Home", systemImage: "house.fill") }.tag(0)
+                HomeScreen(openSettings: { showSettings = true }, search: { search() })
+            }.toolbar(.hidden, for: .tabBar).tag(0)
             NavigationStack {
-                HomeScreen(music: true, openSettings: { showSettings = true }, search: { searchMusic = true; tab = 1 })
-            }
-            .withAudioBar()
-            .tabItem { Label("Music", systemImage: "music.note") }.tag(4)
-            NavigationStack { SearchScreen(request: $request, music: $searchMusic) }
-                .withAudioBar()
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(1)
-            NavigationStack { FollowingScreen() }
-                .withAudioBar()
-                .tabItem { Label("Following", systemImage: "rectangle.stack.fill") }.tag(2)
-            NavigationStack { LibraryScreen() }
-                .withAudioBar()
-                .tabItem { Label("Library", systemImage: "books.vertical.fill") }.tag(3)
+                ShortFeed(search: { search() }, active: !searching && tab == 5 && library.current == nil && !playback.presented)
+            }.toolbar(.hidden, for: .tabBar).tag(5)
+            NavigationStack {
+                MusicHub(openSettings: { showSettings = true }, search: { search(true) })
+            }.toolbar(.hidden, for: .tabBar).tag(4)
+            NavigationStack {
+                FollowingScreen(openSettings: { showSettings = true }, search: { search() })
+            }.toolbar(.hidden, for: .tabBar).tag(2)
+            NavigationStack {
+                LibraryScreen(openSettings: { showSettings = true }, search: { search() })
+            }.toolbar(.hidden, for: .tabBar).tag(3)
         }
-        .task { if library.feeds.isEmpty { await library.refresh() } }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                pages.opacity(searching ? 0 : 1).allowsHitTesting(!searching).accessibilityHidden(searching)
+                if searching {
+                    NavigationStack {
+                        SearchScreen(request: $request, music: $searchMusic) { searching = false }
+                    }
+                }
+            }
+            .environment(\.homeVisible, !searching && tab == 0 && !showSettings && library.current == nil && !playback.presented)
+            .withAudioBar()
+            if !searching { FlowNavigation(selection: $tab) }
+        }
+        .background(colors.background.ignoresSafeArea())
+        .onChange(of: country) { _ in Task { await library.refresh() } }
+        .task(id: library.data.preferredTopics ?? []) {
+            if library.lastRefresh != nil {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                guard !onboarding else { return }
+                await library.refresh()
+            }
+        }
+        .task {
+            #if DEBUG && targetEnvironment(simulator)
+            completedSetup = true
+            if ProcessInfo.processInfo.environment["FLOW_SCREEN_TEST"] == "onboarding" {
+                onboarding = true
+                return
+            }
+            #endif
+            if !completedSetup && library.isFirstLaunch { onboarding = true }
+            else if library.feeds.isEmpty { await library.refresh() }
+        }
+        .fullScreenCover(isPresented: $onboarding, onDismiss: {
+            completedSetup = true
+            Task { await library.refresh() }
+        }) { FlowOnboarding() }
         .sheet(isPresented: $showSettings) { Preferences() }
         .sheet(item: $request, onDismiss: {
             if let id = selectedID {
@@ -143,112 +204,6 @@ private struct PlayingSheet: View {
             NativeNowPlaying(asset: item).id(item.id)
         } else if let video = library.current {
             WatchScreen(video: video).id(video.id)
-        }
-    }
-}
-
-struct Preferences: View {
-    @EnvironmentObject private var library: Library
-    @EnvironmentObject private var playback: NativePlayback
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("appearance") private var appearance = 0
-    @AppStorage("palette") private var palette = "default"
-    @AppStorage("sponsorBlock") private var sponsorBlock = false
-    @AppStorage("deArrow") private var deArrow = false
-    @AppStorage("nativeBackground") private var background = true
-    @AppStorage("preferCopies") private var preferCopies = true
-    @AppStorage("resumeRewind") private var rewind = 0
-    @AppStorage("recordQueries") private var recordQueries = true
-    @AppStorage("suggestQueries") private var suggestQueries = true
-    @State private var confirm = false
-    @State private var clearQueries = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Appearance", selection: $appearance) {
-                        Text("System").tag(0)
-                        Text("Light").tag(1)
-                        Text("Dark").tag(2)
-                        Text("AMOLED").tag(3)
-                    }
-                    Picker("Palette", selection: $palette) {
-                        ForEach(FlowPalette.all) { item in
-                            Text(item.name).tag(item.id)
-                        }
-                    }
-                    Toggle("Show Shorts in feeds", isOn: $library.showShorts)
-                }
-                Section {
-                    Toggle("Background audio", isOn: $background)
-                    Toggle("Prefer my media copies", isOn: $preferCopies)
-                    Picker("Rewind after a pause", selection: $rewind) {
-                        Text("Off").tag(0)
-                        ForEach([5, 10, 15, 30], id: \.self) { value in Text("\(value) seconds").tag(value) }
-                    }
-                } header: {
-                    Text("Native player")
-                } footer: {
-                    Text("For files and direct media links in Library. Rewind applies after 30 seconds on pause. When a video has a copy you added, Flow can play it instead of the YouTube embed.")
-                }
-                Section {
-                    Toggle("YouTube suggestions", isOn: $suggestQueries)
-                    Toggle("Remember searches", isOn: $recordQueries)
-                    Button("Clear search history", role: .destructive) { clearQueries = true }
-                        .disabled(library.data.videoQueries?.isEmpty != false && library.data.musicQueries?.isEmpty != false)
-                        .confirmationDialog("Clear video and music searches?", isPresented: $clearQueries, titleVisibility: .visible) {
-                            Button("Clear searches", role: .destructive) {
-                                library.data.videoQueries = nil
-                                library.data.musicQueries = nil
-                            }
-                        }
-                } header: {
-                    Text("Search")
-                } footer: {
-                    Text("Suggestions send partial searches to YouTube as you type. Recent searches are saved on this device.")
-                }
-                Section {
-                    Toggle("SponsorBlock", isOn: $sponsorBlock)
-                    if sponsorBlock {
-                        NavigationLink("Segment actions") { SponsorSettings() }
-                    }
-                    Toggle("DeArrow titles and thumbnails", isOn: $deArrow)
-                } header: {
-                    Text("Community features")
-                } footer: {
-                    Text("SponsorBlock sends a short hash prefix of the playing video ID to sponsor.ajay.app. DeArrow sends video IDs for visible titles and thumbnails to the branding and thumbnail services.")
-                }
-                Section {
-                    Toggle("Watch history and resume", isOn: $library.data.recordHistory)
-                    Toggle("Personalized Home and Music", isOn: $library.data.personalize)
-                    Button("Clear watch history", role: .destructive) { confirm = true }
-                        .disabled(library.data.history.isEmpty && !playback.hasHistory)
-                } header: {
-                    Text("On this device")
-                } footer: {
-                    Text("Home ranks public YouTube results and uploads from your channels using titles and creators you’ve watched or saved. Turn personalization off to use the original results. Pausing history keeps existing entries.")
-                }
-                Section {
-                    Link("YouTube Terms of Service", destination: URL(string: "https://www.youtube.com/t/terms")!)
-                    Link("Google Privacy Policy", destination: URL(string: "https://policies.google.com/privacy")!)
-                    Link("Flow Android Client by A-EDev", destination: URL(string: "https://github.com/Flow-Tube/Flow")!)
-                    Link("iOS source and releases · GPLv3", destination: URL(string: "https://github.com/SimplyTyler/Flow-iOS")!)
-                } header: {
-                    Text("About Flow")
-                } footer: {
-                    Text("Independent iOS port of Flow. Search, thumbnails, feeds and playback contact YouTube. Your library stays on this device. By using YouTube here you agree to its terms.")
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
-            .confirmationDialog("Clear history and all resume positions?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Clear history", role: .destructive) {
-                    library.clearHistory()
-                    playback.clearHistory()
-                }
-            }
         }
     }
 }

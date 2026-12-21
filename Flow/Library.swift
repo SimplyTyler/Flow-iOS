@@ -21,7 +21,11 @@ final class Library: ObservableObject {
         didSet {
             save()
             if data.personalize != oldValue.personalize || data.saved != oldValue.saved ||
-                data.following != oldValue.following || data.history != oldValue.history {
+                data.following != oldValue.following || data.history != oldValue.history ||
+                data.dismissedVideos != oldValue.dismissedVideos || data.blockedChannels != oldValue.blockedChannels ||
+                data.preferredTopics != oldValue.preferredTopics || data.blockedTopics != oldValue.blockedTopics ||
+                data.repetitiveVideos != oldValue.repetitiveVideos || data.likedVideos != oldValue.likedVideos ||
+                data.dislikedVideos != oldValue.dislikedVideos {
                 scheduleRanking()
             }
         }
@@ -52,15 +56,25 @@ final class Library: ObservableObject {
     @Published private(set) var discovery = [Video]()
     @Published private(set) var musicCatalog = [Video]()
     @Published private(set) var relatedVideos = [Video]()
+    @Published private(set) var watchMetadata: WatchMetadata?
     private var upcoming = [Video]()
 
     private let file: URL
     private var linkTask: Task<Void, Never>?
     private var refreshID = UUID()
+    private var refreshSeed = Int.random(in: 1...2_000_000_000)
+    private var sessionRelated = [Video]()
+    private var sessionMusic = [Video]()
+    private var previousQueries = [String]()
+    @Published private(set) var lastRefresh: Date?
     private var saveTask: Task<Void, Never>?
 
+    let isFirstLaunch: Bool
+
     init() {
-        file = URL.applicationSupportDirectory.appendingPathComponent("Library.json")
+        let url = URL.applicationSupportDirectory.appendingPathComponent("Library.json")
+        isFirstLaunch = !FileManager.default.fileExists(atPath: url.path)
+        file = url
         do {
             if FileManager.default.fileExists(atPath: file.path) {
                 data = try JSONDecoder().decode(CollectionState.self, from: Data(contentsOf: file))
@@ -114,22 +128,31 @@ final class Library: ObservableObject {
 
     func scheduleRanking() {
         rankTask?.cancel()
-        let home = merge(discovery, videos(from: sources))
-        shorts = AndroidFlow.orderShorts(home.filter { $0.isShort == true })
-        let tracks = merge(musicCatalog, videos(from: Catalog.music))
+        let personal = data.personalize && !DeepFlow.active
+        let fresh = merge(personal ? sessionRelated : [], discovery)
+        let subscriptions = videos(from: data.following)
+        // Starter channels are an outage fallback, never a standing advantage in Home.
+        let pool = merge(fresh, subscriptions)
+        let home = (pool.isEmpty ? videos(from: sources) : pool).filter { data.allowsRecommendation($0) }
+        let shortPool = merge(home, videos(from: sources))
+        shorts = AndroidFlow.orderShorts(shortPool.filter { $0.isShort == true && data.allowsRecommendation($0) })
+        let catalog = merge(personal ? sessionMusic : [], musicCatalog)
+        let tracks = (catalog.isEmpty ? videos(from: Catalog.music) : catalog).filter { data.allowsRecommendation($0) }
         rankingUnavailable = false
-        guard data.personalize else {
+        guard personal else {
             recommendations = home
             music = tracks
             return
         }
         let snapshot = data
         let selected = surface
+        let seed = refreshSeed
         rankTask = Task { [weak self, ranker] in
             do { try await Task.sleep(nanoseconds: 120_000_000) } catch { return }
-            let main = await ranker.rank(home, using: snapshot)
+            let main = await ranker.rank(home, using: snapshot, seed: seed)
             guard !Task.isCancelled else { return }
-            self?.recommendations = main ?? home
+            let watched = Set(snapshot.history.map(\.id))
+            self?.recommendations = main ?? home.filter { !watched.contains($0.id) }
             let mix = await ranker.rank(tracks, using: snapshot, music: selected)
             guard !Task.isCancelled else { return }
             self?.music = mix ?? tracks
@@ -140,6 +163,7 @@ final class Library: ObservableObject {
     func refresh() async {
         let request = UUID()
         refreshID = request
+        refreshSeed = Int.random(in: 1...2_000_000_000)
         refreshing = true
         failed.removeAll()
         defer {
@@ -148,7 +172,11 @@ final class Library: ObservableObject {
                 scheduleRanking()
             }
         }
-        async let catalog = Discovery.fetch()
+        let interests = data.personalize && !DeepFlow.active ? data.preferredTopics ?? [] : []
+        let queries = Discovery.queries(interests, excluding: previousQueries)
+        previousQueries = queries
+        // Fetch discovery separately so a slow feed cannot hold up the first screen.
+        async let catalog: Void = refreshDiscovery(queries, request: request)
         let channels = sources
         // Limit fan-out for very large libraries. Keep the last successful response on failure.
         for offset in stride(from: 0, to: channels.count, by: 5) {
@@ -162,12 +190,18 @@ final class Library: ObservableObject {
                     if let videos = result { feeds[id] = videos } else { failed.insert(id) }
                 }
             }
-            if offset == 0, request == refreshID, recommendations.isEmpty { scheduleRanking() }
+            if offset == 0, request == refreshID, !data.following.isEmpty { scheduleRanking() }
         }
-        let fresh = await catalog
+        await catalog
+        if request == refreshID { lastRefresh = Date() }
+    }
+
+    private func refreshDiscovery(_ queries: [String], request: UUID) async {
+        let fresh = await Discovery.fetch(queries)
         guard request == refreshID, !Task.isCancelled else { return }
         if !fresh.home.isEmpty { discovery = fresh.home }
         if !fresh.music.isEmpty { musicCatalog = fresh.music }
+        scheduleRanking()
     }
 
     func follows(_ channel: Channel) -> Bool { data.following.contains { $0.id == channel.id } }
@@ -222,9 +256,11 @@ final class Library: ObservableObject {
     }
 
     func loadRelated(_ id: String) async {
-        guard current?.id == id, let page = try? await YouTubeCatalog.related(to: id),
+        guard current?.id == id, let page = try? await WatchMetadata.load(id),
               !Task.isCancelled, current?.id == id else { return }
-        relatedVideos = page.videos
+        watchMetadata = page
+        relatedVideos = page.related
+        if !DeepFlow.active, data.recordHistory, data.history.first?.id == id { learnRelated() }
     }
 
     func play(_ video: Video, asMusic: Bool = false, from results: [Video]? = nil) {
@@ -237,13 +273,25 @@ final class Library: ObservableObject {
             upcoming = []
         }
         relatedVideos = []
+        watchMetadata = nil
         data.queue.removeAll { $0.id == video.id }
         isMusicSelection = asMusic
         current = openCopy?(video) == true ? nil : video
     }
 
+    private func learnRelated() {
+        let fresh = relatedVideos.prefix(16).map { item -> Video in
+            var copy = item
+            copy.feedSource = "related"
+            return copy
+        }
+        if isMusicSelection { sessionMusic = Array(merge(fresh, sessionMusic).prefix(60)) }
+        else { sessionRelated = Array(merge(fresh, sessionRelated).prefix(60)) }
+    }
+
     func record(_ video: Video, seconds: Double, duration: Double) {
-        guard data.recordHistory else { return }
+        guard data.recordHistory, !DeepFlow.active else { return }
+        if data.history.first?.id != video.id { learnRelated() }
         if isMusicSelection {
             if data.musicIDs == nil { data.musicIDs = [] }
             if data.musicIDs?.contains(video.id) == false { data.musicIDs?.insert(video.id) }
@@ -271,6 +319,9 @@ final class Library: ObservableObject {
     }
 
     func clearHistory() {
+        sessionRelated = []
+        sessionMusic = []
+        data.clearImpressions()
         data.history.removeAll()
         data.positions.removeAll()
         data.events = nil

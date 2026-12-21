@@ -10,16 +10,30 @@ enum Discovery {
         return (try? JSONDecoder().decode([FlowTopic].self, from: data)) ?? []
     }()
 
-    // Send public catalog terms only. Watch history stays in the local ranker.
-    static func fetch() async -> (home: [Video], music: [Video]) {
-        let queries = topics.filter { $0.name != "Music" }.shuffled().prefix(3).map(\.name)
+    static func queries(_ preferred: [String], excluding previous: [String]) -> [String] {
+        let catalog = topics.filter { $0.name != "Music" }.flatMap(\.topics)
+        let terms = preferred.filter { !$0.isEmpty && $0.count <= 100 }
+        var chosen = Array(terms.shuffled().prefix(2))
+        let extras = catalog.filter { !previous.contains($0) && !chosen.contains($0) }
+        chosen += extras.shuffled().prefix(4 - chosen.count)
+        return chosen.isEmpty ? ["science", "gaming", "travel", "technology"] : chosen
+    }
+
+    static func fetch(_ queries: [String]) async -> (home: [Video], music: [Video]) {
         let params = FlowSearchPolicy.params(content: "VIDEOS", date: "THIS_WEEK")
+        let shorts = FlowSearchPolicy.params(content: "SHORTS")
         async let music = showcase()
         let home = await withTaskGroup(of: (Int, [Video]).self) { group in
             for (index, query) in queries.enumerated() {
                 group.addTask {
-                    let page = try? await YouTubeCatalog.search(query, params: params)
-                    return (index, page?.videos ?? [])
+                    let filter = index == 3 ? shorts : (index == 0 ? nil : params)
+                    let page = try? await YouTubeCatalog.search(query, params: filter)
+                    let entries = (page?.videos ?? []).map { video -> Video in
+                        var copy = video
+                        copy.feedSource = "discovery"
+                        return copy
+                    }
+                    return (index, entries)
                 }
             }
             var pages = Array(repeating: [Video](), count: queries.count)
@@ -79,7 +93,7 @@ final class TopicFeed: ObservableObject {
         loading = true
         defer { if revision == operation { loading = false } }
         do {
-            let params = FlowSearchPolicy.params(content: "VIDEOS")
+            let params = FlowSearchPolicy.params(content: topic.name == "Live" ? "LIVE" : "VIDEOS")
             let page = try await YouTubeCatalog.search(topic.name, params: params, continuation: token)
             guard revision == operation, !Task.isCancelled else { return }
             if let token {

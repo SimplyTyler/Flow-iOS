@@ -6,6 +6,8 @@ import io.github.aedev.flow.data.paging.toSearchParams
 import io.github.aedev.flow.ui.components.search.recentOrMatching
 import io.github.aedev.flow.ui.components.search.shownHistory
 import io.github.aedev.flow.ui.components.search.withoutShownHistory
+import io.github.aedev.flow.ui.screens.settings.index.SearchableSetting
+import io.github.aedev.flow.ui.screens.settings.index.SettingsSearch
 import io.github.aedev.flow.utils.filterBySearch
 
 private fun strings(value: dynamic): List<String> =
@@ -37,6 +39,18 @@ fun flowSearch(input: String): String {
             history.recentOrMatching(query).shownHistory(data.showAll == true).map { it.query }.toTypedArray()
         )
         "suggestions" -> JSON.stringify(strings(data.items).withoutShownHistory(history) { it }.toTypedArray())
+        "settings" -> {
+            val entries = data.entries.unsafeCast<Array<dynamic>>().map { row ->
+                SearchableSetting(
+                    entry = row.id as String,
+                    title = row.title as String,
+                    summary = row.summary as? String,
+                    keywords = strings(row.keywords),
+                    breadcrumb = row.group as String,
+                )
+            }
+            JSON.stringify(SettingsSearch.search(query, entries).map { it.entry }.toTypedArray())
+        }
         "local" -> {
             val items = strings(data.items)
             JSON.stringify(items.indices.toList().filterBySearch(query) { items[it] }.toTypedArray())

@@ -36,80 +36,11 @@ struct ChannelLink: View {
     }
 }
 
-struct FollowingScreen: View {
+struct LibraryCollection: View {
     @EnvironmentObject private var library: Library
-    @State private var input = ""
-    @State private var enterChannel = false
-    @State private var loading = false
-
+    @State var page: Int
     var body: some View {
         List {
-            if loading { ProgressView("Looking up channel…") }
-            if library.data.following.isEmpty {
-                Section {
-                    EmptyPanel(icon: "rectangle.stack", title: "Build your feed",
-                               detail: "Pick a channel below to follow its uploads, or add a channel ID with the plus button.")
-                }
-                Section("Suggested channels") {
-                    ForEach(Catalog.starter) { channel in ChannelLink(channel: channel) }
-                }
-            } else {
-                Section("Channels") {
-                    ForEach(library.data.following) { channel in
-                        ChannelLink(channel: channel)
-                            .swipeActions {
-                                Button("Unfollow", role: .destructive) { library.toggleFollow(channel) }
-                            }
-                    }
-                }
-                Section("Latest uploads") {
-                    if library.data.following.contains(where: { library.failed.contains($0.id) }) {
-                        Button("A channel failed to load. Retry") { Task { await library.refresh() } }
-                    }
-                    ForEach(library.videos(from: library.data.following)) { video in VideoRow(video: video) }
-                }
-            }
-        }
-        .navigationTitle("Following")
-        .refreshable { await library.refresh() }
-        .toolbar {
-            Button { enterChannel = true } label: { Label("Add channel", systemImage: "plus") }
-                .disabled(loading)
-        }
-        .alert("Follow a channel", isPresented: $enterChannel) {
-            TextField("Channel ID or link", text: $input).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Cancel", role: .cancel) {}
-            Button("Follow") {
-                let value = input
-                input = ""
-                loading = true
-                Task {
-                    await library.addChannel(value)
-                    loading = false
-                }
-            }
-        } message: {
-            Text("Paste the ID starting with UC or a youtube.com/channel/ link. @handles don’t include a channel ID.")
-        }
-    }
-}
-
-struct LibraryScreen: View {
-    @EnvironmentObject private var library: Library
-    @State private var page = 0
-    var body: some View {
-        List {
-            MediaLibraryLink()
-            Picker("Collection", selection: $page) {
-                Text("Saved").tag(0)
-                Text("Queue").tag(1)
-                Text("History").tag(2)
-                Text("Playlists").tag(3)
-            }
-            .pickerStyle(.segmented)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-
             if page == 0 {
                 if library.data.saved.isEmpty {
                     EmptyPanel(icon: "bookmark", title: "Save it for later", detail: "Choose Save video from a video’s menu to keep its link here.")
@@ -142,7 +73,7 @@ struct LibraryScreen: View {
                 PlaylistRows()
             }
         }
-        .navigationTitle("Library")
+        .navigationTitle(["Watch Later", "Queue", "History", "Playlists"][page])
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if page == 1 && !library.data.queue.isEmpty { EditButton() }

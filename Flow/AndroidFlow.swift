@@ -65,6 +65,40 @@ enum MusicSurface: String, CaseIterable, Identifiable {
     var usesHistory: Bool { self == .mix || self == .repeatList }
 }
 
+struct FlowTaste: Decodable, Sendable {
+    let persona: String
+    let maturity: Double
+    let profile: [Double]
+    let now: [Double]
+}
+
+extension CollectionState {
+    /// SwiftUI handles viewport geometry. The pinned Android ledger decides
+    /// whether a one-second sighting counts across scrolls and app restarts.
+    @MainActor mutating func noteImpression(_ video: Video, at date: Date = Date()) {
+        guard recordHistory, personalize else { return }
+        struct Request: Encodable {
+            let id: String
+            let previous: FeedImpression?
+            let now: Double
+        }
+        let now = date.timeIntervalSince1970
+        let cutoff = now - 14 * 86_400
+        let previous = impressions?[video.id]
+        let recent = (previous?.lastShown ?? 0) > cutoff ? previous : nil
+        let request = Request(id: video.id, previous: recent, now: now)
+        guard let bytes = AndroidFlow.call("flowImpression", input: request),
+              let count = try? JSONDecoder().decode(Int.self, from: bytes), count > 0 else { return }
+        if impressions == nil { impressions = [:] }
+        let source = following.contains { $0.id == video.channelID } ? "subs" : video.feedSource
+        impressions?[video.id] = FeedImpression(id: video.id, source: source, lastShown: now, showCount: count)
+        if let all = impressions, all.count > 3_000 {
+            let keep = all.values.filter { $0.lastShown > cutoff }.sorted { $0.lastShown > $1.lastShown }.prefix(3_000)
+            impressions = Dictionary(keep.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+}
+
 /// Isolate expensive tokenization and learning from the player and the main thread.
 actor FlowRanker {
     private lazy var runtime = AndroidFlow(resource: AndroidFlow.packaged)
@@ -78,8 +112,12 @@ actor FlowRanker {
         let fraction: Double?
         let duration: Double?
         let played: Double?
+        let viewCount: Int?
+        let isLive: Bool?
+        let uploadDate: String?
+        let source: String?
 
-        init(_ video: Video, _ event: PlaybackEvent? = nil) {
+        init(_ video: Video, _ event: PlaybackEvent? = nil, at date: Date? = nil) {
             id = video.id
             title = video.title
             channel = video.channel
@@ -87,8 +125,12 @@ actor FlowRanker {
             isShort = video.isShort == true
             published = video.published?.timeIntervalSince1970
             fraction = event?.fraction
-            duration = event?.duration
-            played = event?.date.timeIntervalSince1970
+            duration = event?.duration ?? video.durationSeconds.map { Double($0) }
+            played = (date ?? event?.date)?.timeIntervalSince1970
+            viewCount = video.viewCount
+            isLive = video.isLive
+            uploadDate = video.uploadDate
+            source = video.feedSource
         }
     }
 
@@ -100,14 +142,52 @@ actor FlowRanker {
         let now = Date().timeIntervalSince1970
         let hour = Calendar.current.component(.hour, from: Date())
         let surface: String?
+        var seed: Int?
+        var impressions: [FeedImpression]?
+        var liked: [Item]?
+        var disliked: [Item]?
+        var dismissed: [Item]?
+        var repetitive: [Item]?
+        var preferredTopics: [String]?
+        var blockedTopics: [String]?
+        var blockedChannels: [String]?
     }
 
-    func rank(_ candidates: [Video], using profile: CollectionState, music: MusicSurface? = nil) -> [Video]? {
+    private func homeInput(_ candidates: [Video], _ profile: CollectionState, seed: Int?) -> Input {
+        Input(
+            candidates: candidates.map { Item($0) },
+            history: profile.history.map { Item($0, profile.events?[$0.id]) },
+            saved: profile.saved.prefix(50).map { Item($0) },
+            following: profile.following.map(\.id), surface: nil, seed: seed,
+            impressions: profile.impressions.map { Array($0.values) },
+            liked: profile.likedVideos?.prefix(60).map { Item($0) },
+            disliked: profile.dislikedVideos?.prefix(60).map { Item($0) },
+            dismissed: profile.dismissedVideos?.prefix(150).map { Item($0, at: profile.dismissedAt?[$0.id]) },
+            repetitive: profile.repetitiveVideos?.map { Item($0, at: profile.repetitiveAt?[$0.id]) },
+            preferredTopics: profile.preferredTopics, blockedTopics: profile.blockedTopics,
+            blockedChannels: profile.blockedChannels?.map(\.id)
+        )
+    }
+
+    func taste(_ data: CollectionState) -> FlowTaste? {
+        guard !Task.isCancelled,
+              let result = runtime?.invoke("flowTaste", input: homeInput([], data, seed: nil)) else { return nil }
+        return try? JSONDecoder().decode(FlowTaste.self, from: result)
+    }
+
+    func rank(_ candidates: [Video], using profile: CollectionState, music: MusicSurface? = nil, seed: Int = 0) -> [Video]? {
         guard !Task.isCancelled else { return nil }
+        if music == nil {
+            let input = homeInput(candidates, profile, seed: seed)
+            guard let result = runtime?.invoke("flowNeuro", input: input),
+                  let ids = try? JSONDecoder().decode([String].self, from: result) else { return nil }
+            var pool = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return ids.compactMap { pool.removeValue(forKey: $0) }
+        }
         let musicChannels = Set(candidates.compactMap(\.channelID))
         let musicians = Set(candidates.map(\.channel))
         func matches(_ video: Video) -> Bool {
-            music == nil || musicChannels.contains(video.channelID ?? "") || musicians.contains(video.channel)
+            musicChannels.contains(video.channelID ?? "") || musicians.contains(video.channel)
                 || profile.musicIDs?.contains(video.id) == true
         }
         let history = profile.history.filter(matches)
@@ -117,7 +197,7 @@ actor FlowRanker {
             saved: profile.saved.filter(matches).map { Item($0) },
             following: profile.following.map(\.id), surface: music?.rawValue
         )
-        guard let result = runtime?.invoke(music == nil ? "flowNeuro" : "flowMusic", input: input),
+        guard let result = runtime?.invoke("flowMusic", input: input),
               let ids = try? JSONDecoder().decode([String].self, from: result) else { return nil }
         let pool = music?.usesHistory == true ? history : candidates
         var byID = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

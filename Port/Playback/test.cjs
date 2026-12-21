@@ -3,6 +3,12 @@ const assert = require('node:assert/strict')
 
 module.exports = function (flowPlayback) {
   const invoke = (action, args) => JSON.parse(flowPlayback(JSON.stringify({ action, ...args })))
+  assert.equal(invoke('quality', { height: 1080, fps: 60 }), '1080p60')
+  assert.equal(invoke('quality', { height: 2160, fps: 30 }), '2160p')
+  assert.equal(invoke('codec', { codec: 'hevc' }), 'HEVC')
+  assert.equal(invoke('speed', { speed: 1.5, audio: true, normalMusic: true }), 1)
+  assert.equal(invoke('speed', { speed: 1.75, audio: false, normalMusic: true }), 1.75)
+  assert.equal(invoke('speed', { speed: 0.75, audio: true, normalMusic: false }), 0.75)
   const start = (position, duration, audio = false) => invoke('start', { position, duration, audio })
   assert.equal(start(0.5, 120), 0)
   assert.equal(start(0.501, 120), 0.501)

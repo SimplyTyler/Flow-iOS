@@ -6,6 +6,9 @@ struct SearchScreen: View {
     @Environment(\.flowColors) private var colors
     @Binding var request: SearchRequest?
     @Binding var music: Bool
+    var close: () -> Void = {}
+    @AppStorage("showLocalResults") private var localResults = true
+    @AppStorage("deepFlowOnSearch") private var privacySwitch = true
     @StateObject private var search = CatalogSearch()
     @State private var options = false
     @State private var showAll = false
@@ -109,6 +112,9 @@ struct SearchScreen: View {
 
     private var field: some View {
         HStack(spacing: 12) {
+            Button(action: close) {
+                Image(systemName: "arrow.left").font(.title3).frame(width: 32, height: 44)
+            }.accessibilityLabel("Back")
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(music ? "Search songs, artists and videos" : "Search YouTube", text: $search.text)
@@ -184,6 +190,7 @@ struct SearchScreen: View {
                 Button("Open as a video ID") { editing = false; library.openVideo(id, asMusic: music) }
             }
         }
+        if privacySwitch && search.query.isEmpty { DeepFlowSwitch() }
         let matches = recent
         ForEach(matches, id: \.self) { term in
             termRow(term, recent: true)
@@ -208,7 +215,7 @@ struct SearchScreen: View {
         } else {
             let local = FlowSearchPolicy.local(library.data.saved + library.data.queue + library.data.history,
                                               matching: search.query)
-            if !local.isEmpty {
+            if localResults && !local.isEmpty {
                 Section("In your library") {
                     ForEach(local.prefix(6)) { video in VideoRow(video: video, asMusic: music) }
                 }
@@ -300,7 +307,7 @@ struct SearchScreen: View {
                               isShort: YouTube.shortID(term) == id)
             return
         }
-        if keepHistory && term.count <= 256 && !term.contains("://") {
+        if keepHistory && !DeepFlow.active && term.count <= 256 && !term.contains("://") {
             setHistory(FlowSearchPolicy.recording(term, in: history))
         }
         search.run(music: music)

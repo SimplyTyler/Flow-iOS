@@ -91,7 +91,7 @@ enum YouTubeMusicSearch {
                             version: String) throws -> URLRequest {
         var parts = URLComponents(string: origin + "/youtubei/v1/search")!
         let client = ["clientName": "WEB_REMIX", "clientVersion": version, "hl": "en",
-                      "gl": Locale.current.region?.identifier ?? "US"]
+                      "gl": YouTubeCatalog.country]
         var body: [String: Any] = ["context": ["client": client]]
         var items = [URLQueryItem(name: "prettyPrint", value: "false")]
         if let continuation {
@@ -184,7 +184,9 @@ enum YouTubeMusicSearch {
         let fields = metadata.compactMap { $0["text"] as? String }
         let duration = fields.last { $0.range(of: #"^\d{1,3}(:[0-5]\d){1,2}$"#, options: .regularExpression) != nil }
         let views = fields.first { $0.lowercased().hasSuffix(" views") || $0.lowercased().hasSuffix(" view") }
-        let video = Video(id: id, title: title, channel: artist.isEmpty ? "YouTube Music" : artist, channelID: channelID)
-        return (video, YouTubeResults.Detail(duration: duration, views: views, published: nil, captions: false, live: false))
+        var video = Video(id: id, title: title, channel: artist.isEmpty ? "YouTube Music" : artist, channelID: channelID)
+        let detail = YouTubeResults.Detail(duration: duration, views: views, published: nil, captions: false, live: false)
+        video.apply(detail)
+        return (video, detail)
     }
 }

@@ -6,6 +6,7 @@ struct YouTubePlayer: View {
     let videoID: String
     let suspended: Bool
     let start: Double
+    let music: Bool
     let segments: [Community.Segment]
     let controls: SponsorControls
     let onProgress: (Double, Double) -> Void
@@ -77,6 +78,7 @@ private struct PlayerWebView: UIViewRepresentable {
 
     private func document(origin: String) -> String {
         let start = player.start.isFinite ? Int(min(max(0, player.start), Double(Int32.max))) : 0
+        let speed = NativePolicy.playbackRate(music: player.music)
         return """
         <!doctype html>
         <html lang="en">
@@ -143,6 +145,10 @@ private struct PlayerWebView: UIViewRepresentable {
                 onReady(event) {
                   clearTimeout(deadline);
                   selection = event?.target;
+                  const rate = \(speed);
+                  if (rate !== 1 && selection?.getAvailablePlaybackRates?.().includes(rate)) {
+                    selection.setPlaybackRate(rate);
+                  }
                   send('ready', {initial: true});
                 },
                 onAutoplayBlocked() { send('blocked'); },

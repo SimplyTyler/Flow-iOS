@@ -216,6 +216,16 @@ final class NativePlayback: NSObject, ObservableObject {
         }
         installCommands()
         let item = AVPlayerItem(url: url)
+        player.defaultRate = Float(NativePolicy.playbackRate(music: asset.isAudio))
+        if !url.isFileURL {
+            let prefs = UserDefaults.standard
+            item.preferredForwardBufferDuration = min(120, max(0, prefs.double(forKey: "nativeBufferSeconds")))
+            item.preferredPeakBitRate = min(200, max(0, prefs.double(forKey: "nativePeakBitRate"))) * 1_000_000
+            let height = CGFloat(min(4320, max(0, prefs.integer(forKey: "nativeResolution"))))
+            if height > 0 {
+                item.preferredMaximumResolution = CGSize(width: (height * 16 / 9).rounded(), height: height)
+            }
+        }
         loading = true
         wantsPlay = !background || backgroundAllowed
         player.replaceCurrentItem(with: item)
@@ -235,7 +245,7 @@ final class NativePlayback: NSObject, ObservableObject {
         ready = true
         loading = false
         duration = item.duration.seconds.isFinite ? max(0, item.duration.seconds) : 0
-        if recordHistory, let position = positions[current.id.uuidString] {
+        if recordHistory, !DeepFlow.active, let position = positions[current.id.uuidString] {
             let start = NativePolicy.start(position: position, duration: duration, audio: current.isAudio)
             if start > 0 { seek(to: start) }
         }
@@ -306,7 +316,7 @@ final class NativePlayback: NSObject, ObservableObject {
     }
 
     private func saveProgress() {
-        guard recordHistory, ready, !finished, duration > 0, let current else { return }
+        guard recordHistory, !DeepFlow.active, ready, !finished, duration > 0, let current else { return }
         let time = player.currentTime().seconds
         guard time.isFinite, time > 0 else { return }
         seconds = time
@@ -326,7 +336,7 @@ final class NativePlayback: NSObject, ObservableObject {
         playing = false
         loading = false
         pausedAt = nil
-        if recordHistory { positions.removeValue(forKey: current.id.uuidString) }
+        if recordHistory, !DeepFlow.active { positions.removeValue(forKey: current.id.uuidString) }
         if canNext { next() } else { updateNowPlaying() }
     }
 

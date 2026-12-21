@@ -6,20 +6,25 @@ This independent iOS port uses code and artwork from the **[Flow Android Client]
 
 ## Which files come from Flow?
 
-The build reads **51 Kotlin files** from the pinned repository. It compiles **27 unchanged** and adapts or extracts parts of **24**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
+The build reads **66 Kotlin files** from the pinned repository. It compiles **31 unchanged** and adapts or extracts parts of **35**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
 
 | Module | Unchanged Kotlin files | Adapted or excerpted Kotlin files |
 | --- | --- | --- |
-| [Neuro](Port/Neuro/sources.txt) | `NeuroCategories.kt`, `NeuroChunker.kt`, `NeuroEvidence.kt`, `NeuroFormats.kt`, `NeuroKeySpec.kt`, `NeuroPhrases.kt`, `NeuroScoring.kt`, `NeuroTopicCatalog.kt`, `NeuroVectorMath.kt` | `FlowNeuroEngine.kt`, `Models.kt`, `NeuroLanguages.kt`, `NeuroModels.kt`, `NeuroSpecificity.kt`, `NeuroText.kt`, `NeuroTokenizer.kt`, `RankTrace.kt` |
+| [Neuro](Port/Neuro/sources.txt) | `NeuroCategories.kt`, `NeuroChunker.kt`, `NeuroEvidence.kt`, `NeuroFormats.kt`, `NeuroKeySpec.kt`, `NeuroPhrases.kt`, `NeuroScoring.kt`, `NeuroTopicCatalog.kt`, `NeuroVectorMath.kt`, `FeedImpressionLedger.kt`, `ChannelMatch.kt`, `NeuroCooldown.kt`, `HomeLaneMix.kt` | `FlowNeuroEngine.kt`, `Models.kt`, `NeuroLanguages.kt`, `NeuroModels.kt`, `NeuroSpecificity.kt`, `NeuroText.kt`, `NeuroTokenizer.kt`, `RankTrace.kt`, `NeuroCardSubject.kt`, `FeedExclusions.kt`, `HomeFeedRanking.kt`, `HomeFeedMixer.kt`, `HomeSubjectSpacing.kt`, `HomeFeedAssembly.kt`, `HomeFeedFilters.kt`, `TasteViewModel.kt` |
 | [Music](Port/Music/sources.txt) | `MusicBrainLearn.kt`, `MusicBrainMixes.kt`, `MusicBrainRanker.kt` | `MusicBrainModels.kt` |
 | [Player](Port/Player/sources.txt) | `SponsorBlockActionPolicy.kt`, `SponsorBlockCategories.kt`, `SponsorBlockSegmentResolver.kt` | `DeArrowBrandingPolicy.kt`, `DeArrowContent.kt`, `PlayerPreferences.kt`, `SponsorBlockSegment.kt` |
 | [Theme](Port/Theme/sources.txt) | `FlowPalettes.kt` | `CustomTheme.kt`, `PaletteColors.kt`, `Theme.kt`, `ThemeCatalog.kt` |
 | [Library](Port/Library/sources.txt) | None | `NewPipeSubscriptionCodec.kt`, `PlaylistFile.kt` |
 | [Shorts](Port/Shorts/sources.txt) | `ShortsFeedOrdering.kt` | None |
-| [Playback](Port/Playback/sources.txt) | `BackgroundPlaybackPolicy.kt`, `MusicResumePolicy.kt`, `PlaybackResumePolicy.kt`, `PlayerSeekPolicy.kt`, `ResumeRewindPolicy.kt`, `PlaylistQueueOrder.kt` | None |
-| [Search](Port/Search/sources.txt) | `SearchFilter.kt`, `SearchHistoryEntries.kt`, `SearchFilterMapping.kt`, `SearchHistoryMatching.kt` | `SearchHistoryRepository.kt`, `SearchSuggestionPolicy.kt`, `YouTubeSearchParams.kt`, `ProtobufWriter.kt`, `SearchFolding.kt` |
+| [Playback](Port/Playback/sources.txt) | `BackgroundPlaybackPolicy.kt`, `MusicResumePolicy.kt`, `PlaybackResumePolicy.kt`, `PlayerSeekPolicy.kt`, `ResumeRewindPolicy.kt`, `PlaylistQueueOrder.kt` | `PlaybackSpeedPolicy.kt`, `VideoCodecUtils.kt` |
+| [Search](Port/Search/sources.txt) | `SearchFilter.kt`, `SearchHistoryEntries.kt`, `SearchFilterMapping.kt`, `SearchHistoryMatching.kt` | `SearchHistoryRepository.kt`, `SearchSuggestionPolicy.kt`, `YouTubeSearchParams.kt`, `ProtobufWriter.kt`, `SearchFolding.kt`, `SettingsSearch.kt` |
 
 ## What changes on iOS?
+
+[The inventory script](scripts/inventory.py) scans a recursive Git checkout. The pinned revision contains 5,307 tracked files, including 2,824 Kotlin files under the main app source directory. The table counts source inputs, not the proportion of features implemented. SwiftUI adapts the official [screens and navigation](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/app/src/main/java/io/github/aedev/flow/ui) and [reference captures](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/Assets). The Shorts glyphs adapt the upstream vector drawables. The [Android reference workflow](.github/workflows/android-reference.yml) checks the published APK's hash and signing certificate before running it on a disposable emulator.
+
+[Settings](Flow/Settings) uses the upstream settings search algorithm and taste persona logic. Its destinations are limited to iOS functionality. [Watch metadata](Flow/Player/WatchMetadata.swift) supports public descriptions, comments, sorting and replies without account actions. The Recap is a local monthly summary of retained history.
+
 
 ### Search, Music and Up next
 
@@ -36,21 +41,23 @@ The [watch screen](Flow/Player/WatchScreen.swift) uses the [YouTube IFrame API](
 
 Each personalized ranking rebuilds its profile from up to 150 recent history entries and 50 saved videos. It excludes videos in the full local history and can omit near-duplicate titles or repeated channels. Choose **Latest** to see all loaded uploads in date order. [Discovery](Flow/Search/CatalogDiscovery.swift) adds rotating YouTube topics and the music showcase. Topic chips query YouTube and fall back to matching local titles and channel names.
 
-Android's database, impression tracking, co-watch relationships and random score adjustments are omitted. Swift supplies fewer metadata fields than Android. For example, the feed adapter supplies no view counts or creator tags.
+The [iOS ranker](Flow/AndroidFlow.swift) now supplies previous impressions, negative feedback, interests, fresh subscriptions, related picks from watched videos, view counts, upload ages and duration where supplied. A card must be at least half visible for a second to qualify. The Android ledger and seen gates can hold back repeatedly shown cards. Refresh changes the ranking seed and the topics queried. Sessions with history paused or Deep Flow enabled do not record impressions. Starter channels provide an outage fallback and suggestions during setup.
+
+This is a bounded replay from the local library. The Android Room database, cross-session co-watch graph, full embedding model, continuous background candidate loader and every source and tuning parameter are not reproduced. See [the Kotlin adapter](Port/Neuro/NeuroBridge.kt) and [tests](Port/Neuro/test.cjs) for the exact inputs and ordering.
 
 ### Shorts
 
-[Shorts](Port/Shorts) uses Android's `spreadChannels` to distribute a channel's Shorts across rounds of up to two per creator. A Kotlin/JS adapter supplies the JVM map operation. Swift recognizes Shorts from YouTube feed links and explicit Shorts URLs. The Shorts filter shows these uploads with previous and next controls in a portrait player. The Settings toggle hides Shorts from feeds. There is no infinite discovery service or native video preloading.
+[Shorts](Port/Shorts) uses Android's `spreadChannels` to distribute creators. The [vertical feed](Flow/Player/ShortFeed.swift) accepts swipes and loads additional public Shorts. Starting a selected clip uses the visible YouTube player.
 
 ### Music
 
-[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 51 compiled inputs.
+[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 66 compiled inputs.
 
 Swift supplies tracks from the starter music feeds and identifies music history from the channel or how the track was opened. The adapter treats saves as favorite-artist signals. On repeat and Daily mix draw from the local history. A small library can leave either list empty.
 
 ### Playback and offline storage
 
-[Playback](Port/Playback) supplies a Kotlin/JS equivalent of the Media3 time sentinel. The six original policy files govern background preference, resume and restart thresholds, seek bounds, optional rewind after a pause, shuffle and next-track decisions. Flow restarts songs under ten minutes and resumes longer tracks. The embedded player also uses the original resume thresholds for videos.
+[Playback](Port/Playback) supplies a Kotlin/JS equivalent of the Media3 time sentinel. Six unchanged policies govern background preference, resume and restart thresholds, seek bounds, optional rewind after a pause, shuffle and next-track decisions. Flow restarts songs under ten minutes and resumes longer tracks. The embedded player also uses the original resume thresholds for videos. The two new excerpts supply playback speed rules and codec frame-rate labels. AVPlayer reports its own track details and supports bitrate, buffer and resolution preferences on compatible personal streams. The YouTube player chooses its own tracks.
 
 [NativePlayback](Flow/Native/NativePlayback.swift) uses AVPlayer, AVAudioSession and iOS media commands. Native playback applies to imported files and direct media links supplied by the user. [MediaStore](Flow/Native/MediaStore.swift) uses URLSession background transfers, private staging files, AVFoundation validation and a local catalog. The design follows Android's DownloadSpace, DownloadStaging, DownloadValidator and LocalCopySource. These Android platform classes are references. Swift keeps a 50 MiB reserve and checks the response length and playable tracks before marking a download complete. It accepts silent video. HLS is streaming only.
 

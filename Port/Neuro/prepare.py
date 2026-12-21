@@ -89,6 +89,29 @@ def adapt_text():
         write(name, source)
 
 
+def adapt_home():
+    # Android's Your Taste chart and its numeric scales, without Hilt/Compose.
+    taste = read("TasteViewModel.kt")
+    write("TasteViewModel.kt", "package io.github.aedev.flow.data.recommendation\n" +
+          lines(taste, 43, 51) + lines(taste, 358, 365).replace("private fun", "internal fun") +
+          lines(taste, 368, 369))
+    # Select pure ranking passes. Room, GraphCandidate metadata and coroutines
+    # stay on Android. Kotlin's portable deque replaces java.util.ArrayDeque.
+    for name, spans in {
+        "FeedExclusions.kt": [(1, 2), (68, 81)],
+        "NeuroCardSubject.kt": [(1, 12), (31, 33), (68, 78), (100, 100), (106, 106), (108, 109)],
+        "HomeSubjectSpacing.kt": [(1, 11), (31, 82)],
+        "HomeFeedAssembly.kt": [(1, 3), (7, 24), (50, 60), (63, 76), (272, 368)],
+        "HomeFeedFilters.kt": [(1, 6), (80, 107)],
+        "HomeFeedMixer.kt": [(1, 3), (6, 89), (114, 214)],
+        "HomeFeedRanking.kt": [(1, 5), (7, 134)],
+    }.items():
+        source = read(name)
+        selected = "".join(lines(source, start, end) for start, end in spans)
+        selected = selected.replace("java.util.ArrayDeque", "ArrayDeque").replace(".pollFirst()", ".removeFirstOrNull()")
+        write(name, selected)
+
+
 def adapt_engine():
     source = read("FlowNeuroEngine.kt")
 
@@ -102,7 +125,7 @@ import kotlin.math.*
 
 internal class FlowNeuroEngine(private val tokenizer: NeuroTokenizer) {
     companion object {
-""" + take(89, 89) + take(106, 106) + take(114, 114) + """
+""" + take(89, 89) + take(97, 106) + take(114, 114) + """
     }
     private var currentUserBrain = UserBrain()
     private val watchHistory = mutableMapOf<String, WatchEntry>()
@@ -114,18 +137,36 @@ internal class FlowNeuroEngine(private val tokenizer: NeuroTokenizer) {
     private val sessionTopicHistory = mutableListOf<String>()
     private var sessionVideoCount = 0
     private var eventMs = 0L
+    private val impressionCache = mutableMapOf<String, ImpressionEntry>()
 """
     # Topic evidence, unique document accounting, and persona classification.
     engine += take(1296, 1426) + take(1631, 1645) + take(3345, 3437)
     engine += """
+    fun initialize(
+        preferredTopics: Set<String>, blockedTopics: Set<String>, blockedChannels: Set<String>,
+        feedHistory: Map<String, FeedEntry>,
+    ) {
+        currentUserBrain = UserBrain(feedHistory = feedHistory)
+        for ((id, entry) in feedHistory.entries.sortedByDescending { it.value.lastShown }.take(NeuroScoring.IMPRESSION_CACHE_MAX)) {
+            impressionCache[id] = ImpressionEntry(entry.showCount, entry.lastShown)
+        }
+""" + take(1171, 1200) + """
+    }
+
+    fun reject(video: Video, playedAt: Long) {
+        eventMs = playedAt
+        val videoVector = tokenizer.extractFeatures(video, takeIdfSnapshot())
+""" + take(1661, 1718) + take(1720, 1722) + """
+    }
+""" + take(1763, 1779) + """
     fun learn(video: Video, interactionType: InteractionType, percentWatched: Float, playedAt: Long) {
         eventMs = playedAt
         val idfSnapshot = takeIdfSnapshot()
         val videoVector = tokenizer.extractFeatures(video, idfSnapshot)
 """
     # Engagement and maturity, long-term, recent, time, channel and topic
-    # updates. iOS snapshots don't carry impression latency or co-watch edges.
-    engine += take(2585, 2629) + take(2633, 2641) + take(2667, 2704)
+    # updates including impression-to-click timing.
+    engine += take(2585, 2629) + take(2633, 2704)
     engine += "            val categoryId = NeuroCategories.idOf(video.category)\n"
     engine += take(2716, 2843) + take(2889, 2916)
     engine += """
@@ -133,30 +174,41 @@ internal class FlowNeuroEngine(private val tokenizer: NeuroTokenizer) {
 """
     # Persona, session, channel profile, momentum, watch history, language
     # voting and updated brain. Skip logcat and Android-only persistence.
-    engine += take(2927, 3011) + take(3017, 3053) + take(3055, 3088) + take(3106, 3108)
+    engine += take(2927, 3053) + take(3055, 3088) + take(3106, 3108) + take(3110, 3110)
     engine += """
                 )
     }
 
-    fun rank(gated: List<Video>, userSubs: Set<String>, now: Long, hour: Int): List<Video> {
+    val profile: UserBrain get() = currentUserBrain
+    val persona: FlowPersona get() = getPersona(currentUserBrain)
+    var topics: Map<String, String> = emptyMap()
+        private set
+
+    fun rank(candidates: List<Video>, userSubs: Set<String>, now: Long, hour: Int, seed: Int?): List<Video> {
             val brain = currentUserBrain
             val bucket = TimeBucket.at(now, hour)
             val sessionTopics = sessionTopicHistory
-            val impressionSnapshot = emptyMap<String, ImpressionEntry>()
+            val impressionSnapshot = impressionCache
             val watchHistorySnapshot = watchHistory
             val recentInteractionsSnapshot = recentInteractions
+            val idfSnapshot = takeIdfSnapshot()
+            val minRelevance = 0.0
+            val random = kotlin.random.Random(seed ?: 0)
 """
-    # Flow's scoring weights and exploration policy. Omit transient random
-    # jitter so re-rendering the same SwiftUI snapshot keeps the list stable.
-    engine += take(2404, 2457) + """
-                )
-            val snapshot = takeIdfSnapshot()
-            val scored = gated.map { video ->
-                val vector = tokenizer.extractFeatures(video, snapshot, brain.channelTopicProfiles[video.channelId])
-                ScoredVideo(video, NeuroScoring.scoreCandidate(video, vector, scoringParams), vector)
-            }.toMutableList()
+    # Restore overlap, suppression, seen gate, topic filtering and median-
+    # relative jitter. The caller keeps a seed for one explicit refresh.
+    engine += take(2295, 2325) + take(2329, 2331) + take(2333, 2334) + take(2336, 2392)
+    engine += """
+            topics = vectorFiltered.mapNotNull { (video, vector) ->
+                vector.topics.maxByOrNull { it.value }?.key?.let { video.id to NeuroScoring.stripDomainTag(it) }
+            }.toMap()
 """
-    engine += take(2490, 2514).replace("return@withContext", "return").replace("trace,", "null,").replace("minRelevance > 0.0", "false")
+    engine += take(2404, 2457) + take(2460, 2514)
+    engine = engine.replace("return@withContext", "return").replace("trace,", "null,")
+    engine = engine.replace("getOrExtractFeatures(video, idfSnapshot, channelProfile)",
+                            "tokenizer.extractFeatures(video, idfSnapshot, channelProfile)")
+    engine = engine.replace("val jitterUnit = jitterMagnitude * medianScore",
+                            "val jitterUnit = if (seed == null) 0.0 else jitterMagnitude * medianScore")
     engine += "}\n"
     engine = engine.replace("System.currentTimeMillis()", "eventMs").replace("TimeBucket.current()", "TimeBucket.at(eventMs)")
     write("FlowNeuroEngine.kt", engine)
@@ -164,4 +216,5 @@ internal class FlowNeuroEngine(private val tokenizer: NeuroTokenizer) {
 
 adapt_models()
 adapt_text()
+adapt_home()
 adapt_engine()

@@ -6,6 +6,7 @@ import FoundationXML
 /// One delegate per response so multiple channel refreshes can run concurrently.
 final class ChannelFeed: NSObject, XMLParserDelegate {
     private struct Entry {
+        var views: Int?
         var videoID = ""
         var shortID: String?
         var channelID = ""
@@ -51,6 +52,8 @@ final class ChannelFeed: NSObject, XMLParserDelegate {
         }
         path.append(elementName)
         text = ""
+        if path == ["feed", "entry", "group", "community", "statistics"],
+           let raw = attributeDict["views"] { entry.views = Int(raw) }
         if path == ["feed", "entry"] { entry = Entry() }
         if path == ["feed", "entry", "link"], attributeDict["rel"] == "alternate",
            let href = attributeDict["href"] {
@@ -101,5 +104,7 @@ final class ChannelFeed: NSObject, XMLParserDelegate {
         videos.append(Video(id: entry.videoID, title: entry.title, channel: author,
                             channelID: channelID, published: entry.published,
                             isShort: entry.shortID == entry.videoID ? true : nil))
+        let last = videos.count - 1
+        videos[last].viewCount = entry.views
     }
 }

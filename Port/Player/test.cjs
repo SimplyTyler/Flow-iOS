@@ -68,6 +68,8 @@ function checkPlayer(resolve) {
   const file = path.join(__dirname, '../../Flow/Player/YouTubePlayer.swift')
   const script = fs.readFileSync(file, 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1]
     .replaceAll('\\(player.videoID)', 'abc123def45')
+    .replaceAll('\\(speed)', '1.5')
+  let rate = 1
   let events, seconds = 0, mute = false, state, id = 'abc123def45'
   const timers = new Map(), messages = []
   const page = {
@@ -79,6 +81,8 @@ function checkPlayer(resolve) {
     YT: { Player: function (node, options) { events = options.events }, PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 } }
   }
   const target = {
+    getAvailablePlaybackRates: () => [1, 1.5],
+    setPlaybackRate(value) { rate = value },
     getVideoUrl: () => 'https://www.youtube.com/watch?v=' + id,
     getCurrentTime: () => seconds,
     getDuration: () => 20,
@@ -90,7 +94,8 @@ function checkPlayer(resolve) {
   }
   vm.runInNewContext(script, page)
   page.onYouTubeIframeAPIReady()
-  events.onReady()
+  events.onReady({target})
+  assert.equal(rate, 1.5)
   const change = s => { state = s; events.onStateChange({ target, data: s }) }
   change(1)
   assert.equal(timers.has(250), false)

@@ -5,5 +5,6 @@ app/src/main/java/io/github/aedev/flow/data/paging/SearchFilterMapping.kt
 app/src/main/java/io/github/aedev/flow/innertube/YouTubeSearchParams.kt
 app/src/main/java/io/github/aedev/flow/ui/components/search/SearchHistoryMatching.kt
 app/src/main/java/io/github/aedev/flow/ui/components/search/SearchSuggestionPolicy.kt
+app/src/main/java/io/github/aedev/flow/ui/screens/settings/index/SettingsSearch.kt
 app/src/main/java/io/github/aedev/flow/utils/SearchFolding.kt
 app/src/main/java/io/github/aedev/flow/utils/protobuf/ProtobufWriter.kt
