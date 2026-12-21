@@ -32,11 +32,15 @@ jobs:
           persist-credentials: false
           submodules: true
       - name: Compile and test the pinned Flow Android Client
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: |
           python3 scripts/port.py
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Flow/AndroidFlow.swift Tests/BridgeTests.swift -o build/BridgeTests
           build/BridgeTests
-      - name: Test feeds, links, recommendations and library
+      - name: Test feeds, links, recommendations, library and search offline
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: |
           xcodebuild -version
           mkdir -p build
@@ -46,6 +50,12 @@ jobs:
           build/PlaylistTests
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/MediaTests.swift -o build/MediaTests
           build/MediaTests
+          xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/ResultTests.swift -o build/ResultTests
+          build/ResultTests
+          xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/CatalogTests.swift -o build/CatalogTests
+          build/CatalogTests
+          xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/MusicSearchTests.swift -o build/MusicSearchTests
+          build/MusicSearchTests
           plutil -lint Configuration/Info.plist Flow/PrivacyInfo.xcprivacy
       - name: Check packaging and SideStore metadata
         run: python3 -B -m unittest discover -s Tests -p 'test_*.py' -v
@@ -87,7 +97,7 @@ jobs:
           fi
           gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS dist/LICENSE.txt dist/Flow-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flow $version" \
-            --notes "Native playback, background audio and offline storage for imported files and supported direct links. Open Library → Downloads & files. YouTube watch links still use the embedded player. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
+            --notes "Flow $version adds native search for YouTube videos and the YouTube Music catalog without signing in. YouTube streams use the embedded player. Imported files and supported direct links still support native playback, background audio and offline storage in Library → Downloads & files. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
           echo "SideStore source $feed" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve verified packages if publishing fails
         if: failure() && hashFiles('dist/SHA256SUMS') != ''

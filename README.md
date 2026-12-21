@@ -33,13 +33,19 @@ To **install manually**, save the [unsigned IPA](https://github.com/SimplyTyler/
 
 | Feature | What you can do |
 | --- | --- |
-| Home | Explore topics or resume a video. FlowNeuro ranks uploads from channels you follow and a set of starter channels. |
-| Music | Explore Quick picks, Discover and Radio. MusicBrain uses your listening history for On repeat and Daily mix. |
+| Home | Browse current YouTube videos by topic, resume a video or open Explore. FlowNeuro ranks discoveries alongside channel uploads. |
+| Music | Browse the YouTube music showcase and try Quick picks, Discover and Radio. MusicBrain uses your listening history for On repeat and Daily mix. |
 | Shorts | Step through portrait clips from your feeds or hide Shorts in Settings. |
-| Search and channels | Search your library, YouTube or YouTube Music. Paste a video link or follow a channel using its `UC` ID or `/channel/` URL. |
+| Search and channels | Search YouTube, Shorts, live streams, songs and music videos in native results. Filter by upload date, duration, HD, captions or watch history. Paste a video link or follow a channel using its `UC` ID or `/channel/` URL. |
 | Library | Save videos, manage a queue, make playlists and import Flow playlist or NewPipe subscription JSON. Watch Later merges into Saved. Imports skip channels without an ID. |
 | Appearance | Pick from 26 palettes in light, dark or AMOLED mode. |
 | Community tools | Turn on SponsorBlock to skip selected segments or DeArrow to show community titles and thumbnails. |
+
+### Stream from YouTube
+
+Open **Search**, enter a title or artist, then press **Search** on the keyboard. Select **YouTube Music** for **Songs** or **Music videos**. Tap a result to start playback. If asked, tap Play inside the YouTube player. No API key, file import or account setup is needed to browse public results.
+
+**Up next** puts your queue first, followed by search results and related videos. Turn on **Autoplay** there to continue automatically. If a creator restricts embedding, use **Open in YouTube**. If the public catalog is unavailable, choose **Open web results**.
 
 ### Native playback and downloads
 
@@ -49,7 +55,7 @@ To **install manually**, save the [unsigned IPA](https://github.com/SimplyTyler/
 2. Choose **Add link** to stream or **Add and download** to keep a copy. A checkmark means Flow validated the file. Check **Offline** for saved copies or **Downloading** to view or cancel transfers.
 3. Tap the down arrow to minimize the player. Use **Settings → Native player** to adjust background audio and rewind after a pause.
 
-For a video you own, [export your upload](https://support.google.com/youtube/answer/56100) and select **Attach my copy** on its watch page in Flow. Flow prefers that copy on future plays unless you turn off the preference. You can also find it in **Downloads & files**.
+For a video you own, [export your upload](https://support.google.com/youtube/answer/56100) and select **Personal copy** then **Attach my copy** on its watch page in Flow. Flow prefers that copy on future plays unless you turn off the preference. You can also find it in **Downloads & files**.
 
 <details>
 <summary>Supported formats and storage</summary>
@@ -64,7 +70,7 @@ Downloads may use cellular data. Flow checks free space before saving and keeps 
 
 Your history, playlists, preferences and media links, including query parameters, stay on your device. You can pause or clear history and disable personalized ranking in Settings. Opening or downloading a link contacts its host. Flow does not upload your files or run an analytics backend.
 
-Search, thumbnails, feeds and embedded playback contact YouTube and Google. Their [terms](https://www.youtube.com/t/terms) and [privacy policy](https://policies.google.com/privacy) apply.
+Search, thumbnails, feeds and embedded playback contact YouTube and Google. Suggestions send partial searches as you type. In **Settings → Search**, you can turn off suggestions, pause search history or clear past searches. Their [terms](https://www.youtube.com/t/terms) and [privacy policy](https://policies.google.com/privacy) apply.
 
 SponsorBlock and DeArrow are off by default. SponsorBlock sends the first four characters of a hash of the playing video’s ID to `sponsor.ajay.app`. DeArrow sends video IDs for visible items to its branding and thumbnail services.
 
@@ -72,7 +78,7 @@ SponsorBlock and DeArrow are off by default. SponsorBlock sends the first four c
 
 The build uses Kotlin source directly from [Flow-Tube/Flow at `e3c0725`](https://github.com/Flow-Tube/Flow/tree/e3c0725cd3d94a1a1cb802499f0de82ebeb81596) in `Vendor/Flow`. It uses no third-party iOS port or prebuilt IPA.
 
-Kotlin/JS compiles the selected algorithms and [iOS adapters](Port) into a module that runs locally in JavaScriptCore. SwiftUI provides the interface, WebKit hosts YouTube search and playback, and AVPlayer handles your own media.
+Kotlin/JS compiles the selected algorithms and [iOS adapters](Port) into a module that runs locally in JavaScriptCore. SwiftUI renders the feeds, catalog results and watch screen. Swift requests public metadata from YouTube and YouTube Music using undocumented interfaces that may change. WebKit hosts the YouTube player and optional web search. AVPlayer handles your own media.
 
 The iOS app currently lacks Android’s Media3 pipeline, account sync, native comments and infinite Shorts discovery. The iOS feed uses fewer recommendation inputs than Android. The [porting notes](PORTING.md) list the original Kotlin files and explain the differences.
 

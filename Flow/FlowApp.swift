@@ -71,6 +71,15 @@ struct RootView: View {
     @State private var showSettings = false
     @State private var tab = 0
 
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if let phase = ProcessInfo.processInfo.environment["FLOW_SEARCH_TEST"] {
+            _tab = State(initialValue: 1)
+            _searchMusic = State(initialValue: phase == "music")
+        }
+        #endif
+    }
+
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack {
@@ -149,7 +158,10 @@ struct Preferences: View {
     @AppStorage("nativeBackground") private var background = true
     @AppStorage("preferCopies") private var preferCopies = true
     @AppStorage("resumeRewind") private var rewind = 0
+    @AppStorage("recordQueries") private var recordQueries = true
+    @AppStorage("suggestQueries") private var suggestQueries = true
     @State private var confirm = false
+    @State private var clearQueries = false
 
     var body: some View {
         NavigationStack {
@@ -181,6 +193,22 @@ struct Preferences: View {
                     Text("For files and direct media links in Library. Rewind applies after 30 seconds on pause. When a video has a copy you added, Flow can play it instead of the YouTube embed.")
                 }
                 Section {
+                    Toggle("YouTube suggestions", isOn: $suggestQueries)
+                    Toggle("Remember searches", isOn: $recordQueries)
+                    Button("Clear search history", role: .destructive) { clearQueries = true }
+                        .disabled(library.data.videoQueries?.isEmpty != false && library.data.musicQueries?.isEmpty != false)
+                        .confirmationDialog("Clear video and music searches?", isPresented: $clearQueries, titleVisibility: .visible) {
+                            Button("Clear searches", role: .destructive) {
+                                library.data.videoQueries = nil
+                                library.data.musicQueries = nil
+                            }
+                        }
+                } header: {
+                    Text("Search")
+                } footer: {
+                    Text("Suggestions send partial searches to YouTube as you type. Recent searches are saved on this device.")
+                }
+                Section {
                     Toggle("SponsorBlock", isOn: $sponsorBlock)
                     if sponsorBlock {
                         NavigationLink("Segment actions") { SponsorSettings() }
@@ -199,7 +227,7 @@ struct Preferences: View {
                 } header: {
                     Text("On this device")
                 } footer: {
-                    Text("Home ranks uploads from your channels and a starter selection using titles and creators you’ve watched or saved. Turn personalization off to sort by date. Pausing history keeps existing entries.")
+                    Text("Home ranks public YouTube results and uploads from your channels using titles and creators you’ve watched or saved. Turn personalization off to use the original results. Pausing history keeps existing entries.")
                 }
                 Section {
                     Link("YouTube Terms of Service", destination: URL(string: "https://www.youtube.com/t/terms")!)

@@ -6,7 +6,7 @@ This independent iOS port uses code and artwork from the **[Flow Android Client]
 
 ## Which files come from Flow?
 
-The build reads **42 Kotlin files** from the pinned repository. It compiles **23 unchanged** and adapts or extracts parts of **19**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
+The build reads **51 Kotlin files** from the pinned repository. It compiles **27 unchanged** and adapts or extracts parts of **24**. Some files contribute a single type and others provide entire algorithms. Each module name links to the full upstream paths.
 
 | Module | Unchanged Kotlin files | Adapted or excerpted Kotlin files |
 | --- | --- | --- |
@@ -17,14 +17,24 @@ The build reads **42 Kotlin files** from the pinned repository. It compiles **23
 | [Library](Port/Library/sources.txt) | None | `NewPipeSubscriptionCodec.kt`, `PlaylistFile.kt` |
 | [Shorts](Port/Shorts/sources.txt) | `ShortsFeedOrdering.kt` | None |
 | [Playback](Port/Playback/sources.txt) | `BackgroundPlaybackPolicy.kt`, `MusicResumePolicy.kt`, `PlaybackResumePolicy.kt`, `PlayerSeekPolicy.kt`, `ResumeRewindPolicy.kt`, `PlaylistQueueOrder.kt` | None |
+| [Search](Port/Search/sources.txt) | `SearchFilter.kt`, `SearchHistoryEntries.kt`, `SearchFilterMapping.kt`, `SearchHistoryMatching.kt` | `SearchHistoryRepository.kt`, `SearchSuggestionPolicy.kt`, `YouTubeSearchParams.kt`, `ProtobufWriter.kt`, `SearchFolding.kt` |
 
 ## What changes on iOS?
+
+### Search, Music and Up next
+
+[Search](Port/Search) compiles Android's filter mapping and parameter encoding, recent search ordering, folding, matching and suggestion rules. Swift persists two local histories. [SearchScreen](Flow/Search/SearchScreen.swift) uses the ported functions to build a native list, retain each page and open selections in the watch screen.
+
+[YouTubeCatalog](Flow/Core/YouTubeCatalog.swift) and [YouTubeResults](Flow/Core/YouTubeResults.swift) adapt the public metadata requests and parsing of [InnerTube.kt](https://github.com/Flow-Tube/Flow/blob/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/app/src/main/java/io/github/aedev/flow/innertube/InnerTube.kt) and [SearchPageParser.kt](https://github.com/Flow-Tube/Flow/blob/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/app/src/main/java/io/github/aedev/flow/innertube/pages/search/SearchPageParser.kt). [YouTubeMusicSearch](Flow/Core/YouTubeMusicSearch.swift) follows the song and video queries in [MusicSearchViewModel.kt](https://github.com/Flow-Tube/Flow/blob/e3c0725cd3d94a1a1cb802499f0de82ebeb81596/app/src/main/java/io/github/aedev/flow/ui/screens/music/MusicSearchViewModel.kt). These endpoints are undocumented and can change or limit requests. Results contain videos and tracks. Channel, artist, album and playlist pages are outside this search port.
+
+The [watch screen](Flow/Player/WatchScreen.swift) uses the [YouTube IFrame API](https://developers.google.com/youtube/iframe_api_reference) for playback and requests related titles by video ID. The user queue takes priority over the current search and related picks. Auto-advance is off by default.
+
 
 ### Home and topics
 
 [Neuro](Port/Neuro) keeps Flow's feature extraction, learning updates, channel and topic scoring, and diversity rules. It also brings over [40 language tables](Port/Neuro/resources.txt) and the catalog of 201 topics in 10 categories. JavaScriptCore handles Unicode normalization and word boundaries. The tokenizer uses Flow's normalized word forms in place of the JVM Snowball stemmer. Related spellings can score differently.
 
-Each personalized ranking rebuilds its profile from up to 150 recent history entries and 50 saved videos. It excludes videos in the full local history and can omit near-duplicate titles or repeated channels. Choose **Latest** to see all loaded uploads in date order. [Swift](Flow/Core/Discovery.swift) matches topic filters against titles and channel names.
+Each personalized ranking rebuilds its profile from up to 150 recent history entries and 50 saved videos. It excludes videos in the full local history and can omit near-duplicate titles or repeated channels. Choose **Latest** to see all loaded uploads in date order. [Discovery](Flow/Search/CatalogDiscovery.swift) adds rotating YouTube topics and the music showcase. Topic chips query YouTube and fall back to matching local titles and channel names.
 
 Android's database, impression tracking, co-watch relationships and random score adjustments are omitted. Swift supplies fewer metadata fields than Android. For example, the feed adapter supplies no view counts or creator tags.
 
@@ -34,7 +44,7 @@ Android's database, impression tracking, co-watch relationships and random score
 
 ### Music
 
-[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 42 compiled inputs.
+[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 51 compiled inputs.
 
 Swift supplies tracks from the starter music feeds and identifies music history from the channel or how the track was opened. The adapter treats saves as favorite-artist signals. On repeat and Daily mix draw from the local history. A small library can leave either list empty.
 
@@ -62,8 +72,8 @@ Both features are off by default. [Swift](Flow/Player/Community.swift) handles s
 
 ## Which parts are native to iOS?
 
-- [SwiftUI navigation](Flow/FlowApp.swift), [feeds](Flow/Feed.swift), [search](Flow/Browse.swift) and [library storage](Flow/Library.swift) use the [iOS data models](Flow/Core). The app keeps up to 200 distinct history entries in its local library.
-- [WebKit](Flow/Player) hosts YouTube search and the YouTube IFrame player. Playback remains subject to embedding restrictions, ads and sign-in requirements. [AVKit](Flow/Native) plays media provided separately by the user.
+- [SwiftUI navigation](Flow/FlowApp.swift), [feeds](Flow/Feed.swift), [search](Flow/Search) and [library storage](Flow/Library.swift) use the [iOS data models](Flow/Core). The app keeps up to 200 distinct history entries in its local library.
+- [WebKit](Flow/Player) hosts optional web results and the YouTube IFrame player. Playback remains subject to embedding restrictions, ads and sign-in requirements. [AVKit](Flow/Native) plays media provided separately by the user.
 - [The release workflow](.github/workflows/ios.yml) builds the iPhone and iPad app. [The packaging script](scripts/package.py) creates the unsigned IPA and the SideStore update feed. SideStore handles signing and installation. See the [installation guide](README.md#install-with-sidestore).
 
 ## How to check the source

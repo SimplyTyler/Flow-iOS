@@ -20,6 +20,7 @@ struct YouTubePlayer: View {
 }
 
 private struct PlayerWebView: UIViewRepresentable {
+    @Environment(\.scenePhase) private var phase
     let player: YouTubePlayer
 
     func makeCoordinator() -> Coordinator {
@@ -30,6 +31,9 @@ private struct PlayerWebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.allowsInlineMediaPlayback = true
+        // Opening this screen is an explicit selection in native UI. The
+        // gesture itself isn't delivered to the newly created web view.
+        config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.isElementFullscreenEnabled = true
         config.userContentController.add(context.coordinator, name: "playerEvent")
 
@@ -57,6 +61,7 @@ private struct PlayerWebView: UIViewRepresentable {
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.player = player
+        context.coordinator.setActive(phase == .active, in: webView)
         context.coordinator.updateSegments(in: webView)
     }
 
@@ -84,12 +89,19 @@ private struct PlayerWebView: UIViewRepresentable {
         <body>
           <iframe id="player" title="YouTube video player"
             src="https://www.youtube-nocookie.com/embed/\(player.videoID)?enablejsapi=1&amp;origin=\(origin)&amp;playsinline=1&amp;controls=1&amp;fs=1&amp;start=\(start)"
-            allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+            allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
           <script>
             const send = (type, data = {}) =>
               window.webkit.messageHandlers.playerEvent.postMessage({type, ...data});
             let timer;
             let started = false;
+            let selection;
+            function playSelection() {
+              const target = selection;
+              selection = null;
+              if (!target || document.hidden || started) return;
+              target.playVideo();
+            }
             let segmentTimer, playing, autoMuted = false, monitor = false;
             function releaseMute() {
               if (autoMuted && playing) playing.unMute();
@@ -116,6 +128,7 @@ private struct PlayerWebView: UIViewRepresentable {
             }
             const deadline = setTimeout(() => fail(0), 20000);
             function fail(code) {
+              selection = null;
               clearTimeout(deadline);
               clearInterval(timer);
               clearInterval(segmentTimer);
@@ -126,12 +139,15 @@ private struct PlayerWebView: UIViewRepresentable {
             }
             function onYouTubeIframeAPIReady() {
               new YT.Player('player', {events: {
-                onReady() {
+                onReady(event) {
                   clearTimeout(deadline);
-                  send('ready');
+                  selection = event?.target;
+                  send('ready', {initial: true});
                 },
+                onAutoplayBlocked() { send('blocked'); },
                 onError(event) { fail(event.data); },
                 onStateChange({target, data}) {
+                  if (data === YT.PlayerState.PLAYING || data === YT.PlayerState.PAUSED) selection = null;
                   clearInterval(timer);
                   clearInterval(segmentTimer);
                   releaseMute();
@@ -172,6 +188,8 @@ private struct PlayerWebView: UIViewRepresentable {
         var player: YouTubePlayer?
         private var acceptedDocument = false
         private var ready = false
+        private var active = false
+        private var consumedSelection = false
         private var monitoring = false
         private var previous = 0.0
         private var handled: [String] = []
@@ -182,6 +200,36 @@ private struct PlayerWebView: UIViewRepresentable {
 
         init(player: YouTubePlayer) {
             self.player = player
+        }
+
+        func setActive(_ active: Bool, in webView: WKWebView) {
+            guard self.active != active else { return }
+            self.active = active
+            if !active {
+                consumedSelection = true
+                webView.pauseAllMediaPlayback(completionHandler: nil)
+            }
+        }
+
+        // Only the initial ready event may start playback. Progress updates,
+        // manual pauses and foregrounding must never restart it.
+        private func playSelection(in webView: WKWebView) {
+            guard !consumedSelection else { return }
+            consumedSelection = true
+            guard active, let window = webView.window,
+                  window.windowScene?.activationState == .foregroundActive else { return }
+            let frame = webView.convert(webView.bounds, to: window)
+            var visible = frame.intersection(window.bounds)
+            var ancestor: UIView? = webView
+            while let view = ancestor {
+                if view.isHidden || view.alpha <= 0.01 { return }
+                if view.clipsToBounds {
+                    visible = visible.intersection(view.convert(view.bounds, to: window))
+                }
+                ancestor = view.superview
+            }
+            guard visible.width * visible.height > frame.width * frame.height / 2 else { return }
+            webView.evaluateJavaScript("playSelection()", completionHandler: nil)
         }
 
         func updateSegments(in webView: WKWebView) {
@@ -221,8 +269,14 @@ private struct PlayerWebView: UIViewRepresentable {
             case "ready":
                 ready = true
                 muted = false
-                if let webView = message.webView { updateSegments(in: webView) }
+                if let webView = message.webView {
+                    updateSegments(in: webView)
+                    if !active { webView.pauseAllMediaPlayback(completionHandler: nil) }
+                    else if data["initial"] as? Bool == true { playSelection(in: webView) }
+                }
                 player.onError(nil)
+            case "blocked":
+                player.onError("Tap Play in the YouTube player to start this video.")
             case "position":
                 if let seconds = data["seconds"] as? Double, let webView = message.webView {
                     check(seconds, in: webView)
@@ -240,6 +294,7 @@ private struct PlayerWebView: UIViewRepresentable {
                 switch data["code"] as? Int {
                 case 0: player.onError("YouTube couldn’t load. Check your connection and try again.")
                 case 2: player.onError("This video link is invalid.")
+                case 5: player.onError("YouTube couldn’t load this video in the player. Try again or open it in YouTube.")
                 case 100: player.onError("This video is private or unavailable.")
                 case 101, 150: player.onError("The creator only allows playback on YouTube.")
                 case 153: player.onError("YouTube couldn’t verify the app’s identity.")
@@ -274,11 +329,11 @@ private struct PlayerWebView: UIViewRepresentable {
 
         private func reportLoadFailure(_ error: Error) {
             guard (error as? URLError)?.code != .cancelled else { return }
-            player?.onError("The video player couldn’t load. Reopen the video to try again.")
+            player?.onError("The video player couldn’t load. Check your connection and try again.")
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            player?.onError("The video player stopped. Reopen the video to try again.")
+            player?.onError("The video player stopped. Retry to reload it.")
         }
     }
 }

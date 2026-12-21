@@ -49,6 +49,21 @@ enum BridgeTests {
         let shuffle = Playback(action: "shuffle", count: 4, current: 2)
         let queue = try JSONDecoder().decode([Int].self, from: runtime.invoke("flowPlayback", input: shuffle)!)
         precondition(queue.first == 2 && queue.sorted() == [0, 1, 2, 3])
+        let live = runtime.invoke("flowSearch", input: ["action": "params", "content": "LIVE"])!
+        let token = try JSONDecoder().decode(String.self, from: live)
+        precondition(token == "EgQQAUAB")
+        struct Search: Encodable {
+            let action: String
+            let query: String
+            var history: [String]?
+            var items: [String]?
+        }
+        let recent = Search(action: "recent", query: "News", history: ["World News", "News live", "Music"])
+        let queries = try JSONDecoder().decode([String].self, from: runtime.invoke("flowSearch", input: recent)!)
+        precondition(queries == ["News live", "World News"])
+        let local = Search(action: "local", query: "tram cafe", items: ["Café on the tram", "Café"])
+        let matches = try JSONDecoder().decode([Int].self, from: runtime.invoke("flowSearch", input: local)!)
+        precondition(matches == [0])
         let categories = try JSONSerialization.jsonObject(with: options) as? [String: Any]
         precondition(categories?["categories"] != nil)
         let branded = runtime.invoke("flowBranding", input: [

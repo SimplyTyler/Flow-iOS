@@ -6,6 +6,8 @@ struct WatchScreen: View {
     @State private var error: String?
     @State private var generation = 0
     @State private var finished = false
+    @AppStorage("playNext") private var autoplay = false
+    @Environment(\.scenePhase) private var phase
     @AppStorage("sponsorBlock") private var sponsorBlock = false
     @StateObject private var controls = SponsorControls()
     @State private var loaded: (id: String, segments: [Community.Segment])?
@@ -21,7 +23,7 @@ struct WatchScreen: View {
         if video.isShort == true {
             return max(200, min(size.height * 0.72, width * 16 / 9))
         }
-        return max(200, width * 9 / 16)
+        return min(max(200, width * 9 / 16), max(200, size.height * 0.68))
     }
 
     @ViewBuilder
@@ -37,7 +39,11 @@ struct WatchScreen: View {
             },
             onEnded: {
                 if library.data.recordHistory { library.data.positions.removeValue(forKey: video.id) }
+                guard library.current?.id == video.id, !finished else { return }
                 finished = true
+                if autoplay, phase == .active, let next = nextVideo {
+                    library.play(next, asMusic: library.isMusicSelection)
+                }
             },
             onError: { error = $0 }
         )
@@ -74,16 +80,29 @@ struct WatchScreen: View {
         .font(.subheadline.bold())
     }
 
+    private var nextVideo: Video? { library.data.queue.first ?? library.upNext.first }
+
     @ViewBuilder
     private var relatedVideos: some View {
-        if let next = library.data.queue.first {
+        let items = library.upNext
+        let music = library.isMusicSelection
+        HStack {
             Text("Up next").font(.headline)
-            if finished { Button("Continue queue") { library.play(next) }.buttonStyle(.borderedProminent) }
-            ForEach(library.data.queue.prefix(5)) { item in VideoRow(video: item) }
-        } else {
-            Text("More to watch").font(.headline)
-            ForEach(library.recommendations.filter { $0.id != video.id }.prefix(6)) { item in
-                VideoRow(video: item)
+            Spacer()
+            Toggle("Autoplay", isOn: $autoplay).fixedSize().font(.subheadline)
+        }
+        if let next = nextVideo, finished {
+            Button { library.play(next, asMusic: music) } label: {
+                Label("Play next", systemImage: "forward.end.fill")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        ForEach(library.data.queue.prefix(8)) { item in VideoRow(video: item, asMusic: music) }
+        ForEach(items.prefix(20)) { item in VideoRow(video: item, asMusic: music) }
+        if items.isEmpty && library.data.queue.isEmpty {
+            let fallback = music ? library.music : library.recommendations
+            ForEach(fallback.filter { $0.id != video.id }.prefix(6)) { item in
+                VideoRow(video: item, asMusic: music)
             }
         }
     }
@@ -91,12 +110,12 @@ struct WatchScreen: View {
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        player
-                            .frame(height: playerHeight(proxy.size))
-
-                        VStack(alignment: .leading, spacing: 14) {
+                VStack(spacing: 0) {
+                    player
+                        .frame(height: playerHeight(proxy.size))
+                        .background(.black)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
                             if video.isShort == true && library.showShorts {
                                 ShortControls(video: video)
                             }
@@ -109,19 +128,26 @@ struct WatchScreen: View {
                             if let error {
                                 Label(error, systemImage: "exclamationmark.circle")
                                     .font(.callout)
-                                Button("Retry player") {
-                                    self.error = nil
-                                    generation += 1
+                                HStack {
+                                    Button("Retry player") {
+                                        self.error = nil
+                                        generation += 1
+                                    }
+                                    Link("Open in YouTube", destination: video.url)
                                 }
+                                .buttonStyle(.bordered)
                             }
                             videoInfo
-                            MediaCopyControls(video: video)
+                            DisclosureGroup("Personal copy") {
+                                MediaCopyControls(video: video)
+                            }
+                            .font(.subheadline)
                             Divider()
                             relatedVideos
                         }
-                        .padding(.horizontal, 18)
+                        .padding(18)
+                        .padding(.bottom, 12)
                     }
-                    .padding(.bottom, 30)
                     .frame(maxWidth: 760)
                     .frame(maxWidth: .infinity)
                 }
@@ -130,6 +156,7 @@ struct WatchScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
+        .task(id: video.id) { await library.loadRelated(video.id) }
         .task(id: sponsorBlock ? video.id : "") {
             guard sponsorBlock else { loaded = nil; return }
             let result = await Community.segments(video.id)

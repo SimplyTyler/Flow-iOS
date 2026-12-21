@@ -10,6 +10,7 @@ const exportsByModule = {
   Library: ['flowLibrary'],
   Shorts: ['flowShorts'],
   Playback: ['flowPlayback'],
+  Search: ['flowSearch'],
   Player: ['flowSegments', 'flowBranding']
 }
 for (const name of modules) {

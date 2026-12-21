@@ -48,7 +48,11 @@ final class Library: ObservableObject {
     @Published private(set) var rankingUnavailable = false
     private let ranker = FlowRanker()
     private var rankTask: Task<Void, Never>?
-    private var isMusicSelection = false
+    private(set) var isMusicSelection = false
+    @Published private(set) var discovery = [Video]()
+    @Published private(set) var musicCatalog = [Video]()
+    @Published private(set) var relatedVideos = [Video]()
+    private var upcoming = [Video]()
 
     private let file: URL
     private var linkTask: Task<Void, Never>?
@@ -103,11 +107,16 @@ final class Library: ObservableObject {
             .sorted { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }
     }
 
+    private func merge(_ first: [Video], _ second: [Video]) -> [Video] {
+        var seen = Set<String>()
+        return (first + second).filter { (showShorts || $0.isShort != true) && seen.insert($0.id).inserted }
+    }
+
     func scheduleRanking() {
         rankTask?.cancel()
-        let home = videos(from: sources)
+        let home = merge(discovery, videos(from: sources))
         shorts = AndroidFlow.orderShorts(home.filter { $0.isShort == true })
-        let tracks = videos(from: Catalog.music)
+        let tracks = merge(musicCatalog, videos(from: Catalog.music))
         rankingUnavailable = false
         guard data.personalize else {
             recommendations = home
@@ -139,6 +148,7 @@ final class Library: ObservableObject {
                 scheduleRanking()
             }
         }
+        async let catalog = Discovery.fetch()
         let channels = sources
         // Limit fan-out for very large libraries. Keep the last successful response on failure.
         for offset in stride(from: 0, to: channels.count, by: 5) {
@@ -154,6 +164,10 @@ final class Library: ObservableObject {
             }
             if offset == 0, request == refreshID, recommendations.isEmpty { scheduleRanking() }
         }
+        let fresh = await catalog
+        guard request == refreshID, !Task.isCancelled else { return }
+        if !fresh.home.isEmpty { discovery = fresh.home }
+        if !fresh.music.isEmpty { musicCatalog = fresh.music }
     }
 
     func follows(_ channel: Channel) -> Bool { data.following.contains { $0.id == channel.id } }
@@ -199,9 +213,30 @@ final class Library: ObservableObject {
         else { data.queue.append(video) }
     }
 
-    func play(_ video: Video, asMusic: Bool = false) {
+    var upNext: [Video] {
+        var seen = Set(data.queue.map(\.id))
+        if let current { seen.insert(current.id) }
+        // Keep nearby search results available without crowding out related picks.
+        let context = Array(upcoming.prefix(4)) + relatedVideos + Array(upcoming.dropFirst(4))
+        return context.filter { (showShorts || $0.isShort != true) && seen.insert($0.id).inserted }
+    }
+
+    func loadRelated(_ id: String) async {
+        guard current?.id == id, let page = try? await YouTubeCatalog.related(to: id),
+              !Task.isCancelled, current?.id == id else { return }
+        relatedVideos = page.videos
+    }
+
+    func play(_ video: Video, asMusic: Bool = false, from results: [Video]? = nil) {
         linkTask?.cancel()
         loadingLink = false
+        let list = results ?? (current == nil ? [] : upcoming)
+        if let index = list.firstIndex(where: { $0.id == video.id }) {
+            upcoming = Array(list.dropFirst(index + 1).prefix(20))
+        } else if current == nil || !isQueued(video) {
+            upcoming = []
+        }
+        relatedVideos = []
         data.queue.removeAll { $0.id == video.id }
         isMusicSelection = asMusic
         current = openCopy?(video) == true ? nil : video

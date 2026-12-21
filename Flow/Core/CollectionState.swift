@@ -24,6 +24,8 @@ struct CollectionState: Codable {
     var playlists: [LocalPlaylist]?
     var events: [String: PlaybackEvent]?
     var musicIDs: Set<String>?
+    var musicQueries: [String]?
+    var videoQueries: [String]?
     var recordHistory = true
     var personalize = true
 

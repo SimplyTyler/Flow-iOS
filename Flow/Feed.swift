@@ -7,17 +7,22 @@ struct HomeScreen: View {
     let openSettings: () -> Void
     let search: () -> Void
     @State private var selection = ""
+    @StateObject private var topicFeed = TopicFeed()
 
-    private static let topics: [FlowTopic] = {
-        guard let data = AndroidFlow.call("flowTopics", input: "") else { return [] }
-        return (try? JSONDecoder().decode([FlowTopic].self, from: data)) ?? []
-    }()
+    private var selectedTopic: FlowTopic? { Discovery.topics.first { $0.id == selection } }
+    private var loading: Bool {
+        selectedTopic == nil ? library.refreshing : (topicFeed.topicID != selection || topicFeed.loading)
+    }
 
     private var items: [Video] {
         if music { return library.music }
         if selection == "shorts" && library.showShorts { return library.shorts }
         if selection == "latest" { return library.videos(from: library.sources) }
-        guard let topic = Self.topics.first(where: { $0.id == selection }) else { return library.recommendations }
+        if selection == "explore" { return library.discovery.filter { library.showShorts || $0.isShort != true } }
+        guard let topic = selectedTopic else { return library.recommendations }
+        if topicFeed.topicID == selection, !topicFeed.videos.isEmpty {
+            return topicFeed.videos.filter { library.showShorts || $0.isShort != true }
+        }
         return library.recommendations.filter(topic.matches)
     }
 
@@ -47,7 +52,8 @@ struct HomeScreen: View {
                     if library.showShorts {
                         chip("Shorts", active: selection == "shorts") { selection = "shorts" }
                     }
-                    ForEach(Self.topics) { topic in
+                    chip("Explore", active: selection == "explore") { selection = "explore" }
+                    ForEach(Discovery.topics) { topic in
                         chip(topic.name, active: selection == topic.id) { selection = topic.id }
                     }
                 } else {
@@ -102,7 +108,7 @@ struct HomeScreen: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 header
                 filters
-                if library.rankingUnavailable {
+                if library.rankingUnavailable && selection.isEmpty {
                     Text("Some recommendations are unavailable. Recent uploads are shown instead.")
                         .font(.caption).foregroundColor(colors.subtle)
                 }
@@ -113,12 +119,12 @@ struct HomeScreen: View {
                     HStack {
                         if videos.count > 1 { Text(moreTitle).font(.title2.bold()) }
                         Spacer()
-                        if library.refreshing { ProgressView() }
+                        if loading { ProgressView() }
                     }
                     ForEach(videos.dropFirst()) { video in
                         VideoRow(video: video, asMusic: music)
                     }
-                } else if library.refreshing {
+                } else if loading {
                     ProgressView("Loading YouTube feeds…").frame(maxWidth: .infinity).padding(.vertical, 70)
                 } else if music && library.data.personalize && library.surface.usesHistory {
                     EmptyPanel(icon: "music.note", title: "Start your mix", detail: "Listen to a few tracks with watch history enabled to fill this mix.")
@@ -127,7 +133,18 @@ struct HomeScreen: View {
                     EmptyPanel(icon: "rectangle.stack", title: "No new uploads", detail: "Refresh your feeds or search YouTube for a video.")
                     Button("Search YouTube", action: search).buttonStyle(.bordered)
                 }
-                if !library.failed.isEmpty && !library.refreshing {
+                if let topic = selectedTopic, topicFeed.topicID == selection, !loading {
+                    if topicFeed.failed {
+                        Button("Couldn’t load YouTube results. Retry") {
+                            Task { await topicFeed.select(topic, refresh: true, more: topicFeed.next != nil) }
+                        }
+                    } else if topicFeed.next != nil {
+                        Button("Show more \(topic.name)") {
+                            Task { await topicFeed.select(topic, more: true) }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                } else if selectedTopic == nil && !library.refreshing && (!library.failed.isEmpty || (selection == "explore" && library.discovery.isEmpty)) {
                     Button("Some feeds didn’t load. Retry") { Task { await library.refresh() } }
                 }
             }
@@ -140,12 +157,17 @@ struct HomeScreen: View {
         .foregroundColor(colors.label)
         .onChange(of: library.data.personalize) { _ in selection = "" }
         .onChange(of: library.showShorts) { if !$0 && selection == "shorts" { selection = "" } }
-        .refreshable { await library.refresh() }
+        .task(id: selection) { await topicFeed.select(selectedTopic) }
+        .refreshable {
+            if let topic = selectedTopic { await topicFeed.select(topic, refresh: true) }
+            else { await library.refresh() }
+        }
         .toolbar(.hidden, for: .navigationBar)
     }
 
     private var moreTitle: String {
         if music { return "More music" }
+        if let topic = selectedTopic { return "More in \(topic.name)" }
         return selection == "shorts" ? "More Shorts" : "More to explore"
     }
 }
