@@ -23,7 +23,7 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
@@ -73,7 +73,20 @@ jobs:
           feed="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/source.json"
           cp LICENSE dist/LICENSE.txt
           python3 scripts/source_archive.py
+          # A token with contents:write can be denied when creating a tag on an older
+          # commit. Never move the release tag to a revision that was not built.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" != "$GITHUB_SHA" ]; then
+            echo "::error::main advanced during the build. Dispatch this workflow on the latest main."
+            exit 1
+          fi
           gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS dist/LICENSE.txt dist/Flow-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flow $version" \
             --notes "Partial iOS 16+ port based on the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. This community build includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files. See the README for working features, privacy and limitations."
           echo "SideStore source $feed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve verified packages if publishing fails
+        if: failure() && hashFiles('dist/SHA256SUMS') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: Flow-SideStore
+          path: dist/
+          retention-days: 7
