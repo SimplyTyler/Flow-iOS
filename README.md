@@ -4,6 +4,12 @@ A SwiftUI video library for iPhone and iPad, inspired by [Flow for Android](http
 
 ## Install with SideStore
 
+If SideStore is already set up, scan this code with your iPhone or iPad to add the source.
+
+![Add Flow to SideStore](Artwork/SideStore.png)
+
+To add it manually, follow these steps.
+
 1. On an iPhone or iPad running iOS 16 or newer, finish [SideStore setup](https://docs.sidestore.io/docs/installation/install).
 2. Open **Sources** in SideStore and add the following URL. In versions with a Browse tab, open Sources from Browse.
 
