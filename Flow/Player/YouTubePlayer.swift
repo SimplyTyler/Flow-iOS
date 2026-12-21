@@ -1,0 +1,199 @@
+import SwiftUI
+import UIKit
+import WebKit
+
+struct YouTubePlayer: View {
+    let videoID: String
+    let start: Double
+    let onProgress: (Double, Double) -> Void
+    let onEnded: () -> Void
+    let onError: (String?) -> Void
+
+    var body: some View {
+        // Recreate the document only when switching videos. Saving progress can change start.
+        PlayerWebView(player: self)
+            .id(videoID)
+            .frame(minWidth: 200, minHeight: 200)
+    }
+}
+
+private struct PlayerWebView: UIViewRepresentable {
+    let player: YouTubePlayer
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(player: player)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.allowsInlineMediaPlayback = true
+        config.preferences.isElementFullscreenEnabled = true
+        config.userContentController.add(context.coordinator, name: "playerEvent")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.isOpaque = false
+        webView.backgroundColor = .black
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+
+        // A local HTML document needs the installed app's HTTPS identity for the Referer.
+        guard let bundleID = Bundle.main.bundleIdentifier?.lowercased(),
+              let baseURL = URL(string: "https://\(bundleID)"), baseURL.host == bundleID,
+              player.videoID.utf8.count == 11,
+              player.videoID.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil
+        else {
+            DispatchQueue.main.async { [weak coordinator = context.coordinator] in
+                coordinator?.player?.onError("This video link couldn’t be loaded.")
+            }
+            return webView
+        }
+        webView.loadHTMLString(document(origin: baseURL.absoluteString), baseURL: baseURL)
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.player = player
+    }
+
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.player = nil
+        webView.navigationDelegate = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "playerEvent")
+        webView.pauseAllMediaPlayback(completionHandler: nil)
+        webView.stopLoading()
+        webView.loadHTMLString("", baseURL: nil)
+    }
+
+    private func document(origin: String) -> String {
+        let start = player.start.isFinite ? Int(min(max(0, player.start), Double(Int32.max))) : 0
+        return """
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta name="referrer" content="strict-origin-when-cross-origin">
+          <style>
+            html, body, iframe { display:block; margin:0; border:0; width:100%; height:100%; background:black }
+          </style>
+        </head>
+        <body>
+          <iframe id="player" title="YouTube video player"
+            src="https://www.youtube-nocookie.com/embed/\(player.videoID)?enablejsapi=1&amp;origin=\(origin)&amp;playsinline=1&amp;controls=1&amp;fs=1&amp;start=\(start)"
+            allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+          <script>
+            const send = (type, data = {}) =>
+              window.webkit.messageHandlers.playerEvent.postMessage({type, ...data});
+            let timer;
+            let started = false;
+            const deadline = setTimeout(() => fail(0), 20000);
+            function fail(code) {
+              clearTimeout(deadline);
+              clearInterval(timer);
+              send('error', {code});
+            }
+            function onYouTubeIframeAPIReady() {
+              new YT.Player('player', {events: {
+                onReady() {
+                  clearTimeout(deadline);
+                  send('ready');
+                },
+                onError(event) { fail(event.data); },
+                onStateChange({target, data}) {
+                  clearInterval(timer);
+                  // Following a suggestion in the iframe must not overwrite the original video.
+                  const current = new URL(target.getVideoUrl(), document.baseURI).searchParams.get('v');
+                  if (current && current !== '\(player.videoID)') return;
+                  const report = () => send('progress', {
+                    seconds: target.getCurrentTime(), duration: target.getDuration()
+                  });
+                  if (data === YT.PlayerState.PLAYING) {
+                    clearTimeout(deadline);
+                    started = true;
+                    send('ready');
+                    report();
+                    timer = setInterval(report, 3000);
+                  } else if (data === YT.PlayerState.PAUSED && started) {
+                    report();
+                  } else if (data === YT.PlayerState.ENDED && started) {
+                    started = false;
+                    send('ended');
+                  }
+                }
+              }});
+            }
+          </script>
+          <script async src="https://www.youtube.com/iframe_api" onerror="fail(0)"></script>
+        </body>
+        </html>
+        """
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        var player: YouTubePlayer?
+        private var acceptedDocument = false
+
+        init(player: YouTubePlayer) {
+            self.player = player
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let player,
+                  let data = message.body as? [String: Any], let type = data["type"] as? String else { return }
+            switch type {
+            case "ready":
+                player.onError(nil)
+            case "progress":
+                guard let seconds = data["seconds"] as? Double, seconds.isFinite, seconds >= 0,
+                      let duration = data["duration"] as? Double, duration.isFinite, duration >= 0 else { return }
+                player.onProgress(seconds, duration)
+            case "ended":
+                player.onEnded()
+            case "error":
+                switch data["code"] as? Int {
+                case 0: player.onError("YouTube couldn’t load. Check your connection and try again.")
+                case 2: player.onError("This video link is invalid.")
+                case 100: player.onError("This video is private or unavailable.")
+                case 101, 150: player.onError("The creator only allows playback on YouTube.")
+                case 153: player.onError("YouTube couldn’t verify the app’s identity.")
+                default: player.onError("YouTube couldn’t play this video here.")
+                }
+            default:
+                break
+            }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            // Keep the script bridge on our own document. Leave iframe navigation to YouTube.
+            if action.targetFrame?.isMainFrame == false { return .allow }
+            guard let url = action.request.url else { return .cancel }
+            if action.targetFrame != nil, !acceptedDocument, action.navigationType == .other {
+                acceptedDocument = true
+                return .allow
+            }
+            if url.scheme == "https", action.navigationType == .linkActivated || action.targetFrame == nil {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+            return .cancel
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            reportLoadFailure(error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            reportLoadFailure(error)
+        }
+
+        private func reportLoadFailure(_ error: Error) {
+            guard (error as? URLError)?.code != .cancelled else { return }
+            player?.onError("The video player couldn’t load. Reopen the video to try again.")
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            player?.onError("The video player stopped. Reopen the video to try again.")
+        }
+    }
+}
