@@ -2,6 +2,9 @@ import SwiftUI
 
 struct WatchScreen: View {
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var playback: NativePlayback
+    @EnvironmentObject private var media: MediaStore
+    @AppStorage("useEmbeddedPlayer") private var useEmbeddedPlayer = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.flowColors) private var colors
     @State private var commentsOpen = false
@@ -34,20 +37,84 @@ struct WatchScreen: View {
         return min(max(200, width * 9 / 16), max(200, size.height * 0.68))
     }
 
+    private var linked: MediaAsset? {
+        guard let item = playback.current, item.videoID == video.id else { return nil }
+        return item
+    }
+
+    private var embedded: Bool { useEmbeddedPlayer && linked == nil && !NativeArtwork.fixture }
+    private var monitorSegments: Bool { embedded && sponsorBlock }
+    private var ended: Bool { linked == nil ? finished : playback.completed }
+
     @ViewBuilder
     private var player: some View {
+        if let linked {
+            if linked.isAudio {
+                Button(action: playback.toggle) {
+                    NativeArtwork(videoID: video.id, symbol: "waveform")
+                        .overlay {
+                            if !playback.playing && !playback.loading {
+                                Image(systemName: playback.completed ? "arrow.counterclockwise" : "play.fill")
+                                    .font(.title2).foregroundColor(.white)
+                                    .frame(width: 56, height: 56)
+                                    .background(.black.opacity(0.7), in: Circle())
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(playback.playing ? "Pause" : "Play")
+            } else {
+                MoviePlayer(player: playback.player)
+            }
+        } else if embedded {
+            youtube
+        } else {
+            alternateSource
+        }
+    }
+
+    private var alternateSource: some View {
+        ZStack {
+            NativeArtwork(videoID: video.id, symbol: "play.rectangle")
+            Color.black.opacity(0.55)
+            VStack(spacing: 14) {
+                if let copy = media.copyForVideo(video.id) {
+                    Button { library.playNative(copy, for: video) } label: {
+                        Label(copy.isOffline ? "Play offline copy" : "Play my link", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Text("YouTube player is off").font(.headline)
+                    Button { mediaOpen = true } label: {
+                        Label("Attach my copy", systemImage: "paperclip")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Link(destination: video.url) {
+                    Label("Open in YouTube", systemImage: "arrow.up.right.square")
+                        .font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                }
+            }
+            .foregroundColor(.white)
+        }
+    }
+
+    private var youtube: some View {
         YouTubePlayer(
             videoID: video.id,
             suspended: covered,
             start: resumeFrom,
             music: library.isMusicSelection,
-            segments: sponsorBlock && loaded?.id == video.id ? loaded?.segments ?? [] : [],
+            segments: monitorSegments && loaded?.id == video.id ? loaded?.segments ?? [] : [],
             controls: controls,
             onProgress: { seconds, duration in
+                guard embedded else { return }
                 finished = false
                 library.record(video, seconds: seconds, duration: duration)
             },
             onEnded: {
+                guard embedded else { return }
                 if library.data.recordHistory, !DeepFlow.active { library.data.positions.removeValue(forKey: video.id) }
                 guard library.current?.id == video.id, !finished else { return }
                 finished = true
@@ -73,6 +140,11 @@ struct WatchScreen: View {
 
     private var nextVideo: Video? { library.data.queue.first ?? suggestions.first }
 
+    private var advance: (() -> Void)? {
+        guard let next = nextVideo else { return nil }
+        return { library.play(next, asMusic: library.isMusicSelection) }
+    }
+
     @ViewBuilder private var relatedVideos: some View {
         let items = suggestions
         let music = library.isMusicSelection
@@ -80,9 +152,12 @@ struct WatchScreen: View {
             HStack {
                 Text("Up next").font(.headline)
                 Spacer()
-                Toggle("Autoplay", isOn: $autoplay).fixedSize().font(.subheadline)
+                if embedded || linked != nil {
+                    let title = linked != nil && !library.data.queue.isEmpty ? "Autoplay picks" : "Autoplay"
+                    Toggle(title, isOn: $autoplay).fixedSize().font(.subheadline)
+                }
             }
-            if let next = nextVideo, finished {
+            if let next = nextVideo, ended {
                 Button { library.play(next, asMusic: music) } label: {
                     Label("Play next", systemImage: "forward.end.fill")
                 }
@@ -103,13 +178,13 @@ struct WatchScreen: View {
 
     @ViewBuilder private var notices: some View {
         if video.isShort == true && library.showShorts { ShortControls(video: video) }
-        if sponsorBlock, let offer = controls.offer {
+        if monitorSegments, let offer = controls.offer {
             Button(action: controls.skip) {
                 Label("Skip \(SponsorOptions.labels[offer.category] ?? offer.category)", systemImage: "forward.end.fill")
             }
             .buttonStyle(.bordered)
         }
-        if let error {
+        if embedded, let error {
             VStack(alignment: .leading, spacing: 9) {
                 Label(error, systemImage: "exclamationmark.circle").font(.subheadline)
                 HStack {
@@ -129,7 +204,10 @@ struct WatchScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 17) {
                 notices
-                WatchHeader(video: video, info: info, details: $detailsOpen)
+                WatchHeader(video: video, info: info, details: $detailsOpen, minimizes: linked != nil)
+                if let linked {
+                    LinkedPlaybackControls(asset: linked, onNext: advance).id(linked.id)
+                }
                 WatchActions(video: video, info: info, media: $mediaOpen, watchPage: $watchPage)
                 if comments, let token = info?.commentsToken {
                     WatchComments(token: token, showComments: $commentsOpen)
@@ -138,7 +216,7 @@ struct WatchScreen: View {
                         .padding(13).frame(maxWidth: .infinity, alignment: .leading)
                         .background(colors.surface, in: RoundedRectangle(cornerRadius: 13))
                 }
-                relatedVideos
+                if !NativeArtwork.fixture { relatedVideos }
             }
             .padding(.horizontal, 13).padding(.top, 14).padding(.bottom, 28)
         }
@@ -156,6 +234,9 @@ struct WatchScreen: View {
         .background(colors.background.ignoresSafeArea())
         .presentationDragIndicator(.hidden)
         .accessibilityAction(.escape) { dismiss() }
+        .onChange(of: watchPage) { opened in
+            if opened && linked != nil { playback.pause() }
+        }
         .fullScreenCover(isPresented: $watchPage) {
             YouTubeBrowser(url: video.url).ignoresSafeArea()
         }
@@ -164,23 +245,32 @@ struct WatchScreen: View {
         }
         .sheet(isPresented: $mediaOpen) {
             NavigationStack {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(video.title).font(.headline)
-                    Text("For offline playback, attach your own file or a direct media link. YouTube videos play online.")
-                        .font(.subheadline).foregroundColor(colors.subtle)
-                    MediaCopyControls(video: video)
-                    Spacer()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(video.title).font(.headline)
+                        Text("Files and links you attach play in Flow’s native player. Flow prefers offline copies.")
+                            .font(.subheadline).foregroundColor(colors.subtle)
+                        MediaCopyControls(video: video)
+                        if let links = info?.mediaLinks, !links.isEmpty {
+                            DescriptionMedia(video: video, links: links)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding()
                 }
-                .padding()
                 .navigationTitle("Personal copy")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { mediaOpen = false } }
             }
             .presentationDetents([.medium, .large])
         }
-        .task(id: video.id) { await library.loadRelated(video.id) }
-        .task(id: sponsorBlock ? video.id : "") {
-            guard sponsorBlock else { loaded = nil; return }
+        .task(id: video.id) {
+            guard !NativeArtwork.fixture else { return }
+            await library.loadRelated(video.id)
+        }
+        // An attached file can have different edits or a different time base.
+        // Segment data belongs only to the original YouTube presentation.
+        .task(id: monitorSegments ? video.id : "") {
+            guard monitorSegments else { loaded = nil; return }
             let result = await Community.segments(video.id)
             if !Task.isCancelled { loaded = (video.id, result) }
         }
@@ -194,6 +284,7 @@ private struct WatchHeader: View {
     let video: Video
     let info: WatchMetadata?
     @Binding var details: Bool
+    let minimizes: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 21) {
@@ -215,7 +306,7 @@ private struct WatchHeader: View {
                 Button { dismiss() } label: {
                     Image(systemName: "chevron.down").frame(width: 38, height: 38)
                 }
-                .accessibilityLabel("Close video")
+                .accessibilityLabel(minimizes ? "Minimize" : "Close video")
             }
             HStack(spacing: 11) {
                 let creator = info?.channel ?? video.channel
@@ -250,6 +341,7 @@ private struct WatchHeader: View {
 
 private struct WatchActions: View {
     @EnvironmentObject private var library: Library
+    @AppStorage("useEmbeddedPlayer") private var useEmbeddedPlayer = true
     @Environment(\.flowColors) private var colors
     let video: Video
     let info: WatchMetadata?
@@ -295,12 +387,15 @@ private struct WatchActions: View {
                         Label(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark")
                     }.modifier(WatchPill())
                     Button { media = true } label: {
-                        Label("Personal copy", systemImage: "arrow.down.to.line")
+                        Label(info?.mediaLinks.isEmpty == false ? "Media sources" : "Personal copy",
+                              systemImage: "arrow.down.to.line")
                     }.modifier(WatchPill())
                     ShareLink(item: video.url).modifier(WatchPill())
                     PlaylistButton(video: video).modifier(WatchPill())
                     Menu {
-                        Button { watchPage = true } label: { Label("View watch page here", systemImage: "safari") }
+                        if useEmbeddedPlayer {
+                            Button { watchPage = true } label: { Label("View watch page here", systemImage: "safari") }
+                        }
                         Link(destination: video.url) { Label("Open in YouTube", systemImage: "arrow.up.right.square") }
                     } label: { Label("YouTube", systemImage: "chevron.down") }
                     .modifier(WatchPill())

@@ -32,6 +32,8 @@ private struct ProfileWindow: View {
     @AppStorage("appearance") private var appearance = 2
     @AppStorage("palette") private var palette = "default"
     @AppStorage("deepFlowUntil") private var privateUntil = 0.0
+    @AppStorage("preferCopies") private var preferCopies = true
+    @AppStorage("useEmbeddedPlayer") private var useEmbeddedPlayer = true
     @AppStorage("nativeBackground") private var background = true
 
     var body: some View {
@@ -45,17 +47,12 @@ private struct ProfileWindow: View {
             .tint(colors.primary)
             .onAppear {
                 playback.recordHistory = library.data.recordHistory && !DeepFlow.active
-                library.openCopy = { [weak media, weak playback] video in
-                    guard let playback else { return false }
-                    if UserDefaults.standard.object(forKey: "preferCopies") as? Bool != false,
-                       let asset = media?.copyForVideo(video.id) {
-                        playback.play(asset)
-                        return true
-                    }
-                    if playback.current != nil { playback.stop() }
-                    return false
-                }
+                library.playback = playback
+                playback.bind(to: library)
             }
+            .onChange(of: media.assets) { _ in playback.syncWatchQueue() }
+            .onChange(of: preferCopies) { _ in playback.syncWatchQueue() }
+            .onChange(of: useEmbeddedPlayer) { _ in playback.syncWatchQueue() }
             .onChange(of: library.data.recordHistory) { playback.recordHistory = $0 && !DeepFlow.active }
             .task(id: privateUntil) {
                 library.scheduleRanking()
@@ -71,7 +68,7 @@ private struct ProfileWindow: View {
             }
             .onChange(of: background) { _ in playback.setBackground(phase == .background) }
             #if DEBUG && targetEnvironment(simulator)
-            .task { await NativeSmoke.runIfNeeded(media: media, playback: playback) }
+            .task { await NativeSmoke.runIfNeeded(media: media, playback: playback, library: library) }
             #endif
     }
 }
@@ -119,13 +116,17 @@ struct RootView: View {
         searching = true
     }
 
+    private var showingPlayer: Bool {
+        playback.current != nil ? playback.presented : library.current != nil
+    }
+
     private var pages: some View {
         TabView(selection: $tab) {
             NavigationStack {
                 HomeScreen(openSettings: { showSettings = true }, search: { search() })
             }.toolbar(.hidden, for: .tabBar).tag(0)
             NavigationStack {
-                ShortFeed(search: { search() }, active: !searching && tab == 5 && library.current == nil && !playback.presented)
+                ShortFeed(search: { search() }, active: !searching && tab == 5 && !showingPlayer)
             }.toolbar(.hidden, for: .tabBar).tag(5)
             NavigationStack {
                 MusicHub(openSettings: { showSettings = true }, search: { search(true) })
@@ -149,7 +150,7 @@ struct RootView: View {
                     }
                 }
             }
-            .environment(\.homeVisible, !searching && tab == 0 && !showSettings && library.current == nil && !playback.presented)
+            .environment(\.homeVisible, !searching && tab == 0 && !showSettings && !showingPlayer)
             .withAudioBar()
             if !searching { FlowNavigation(selection: $tab) }
         }
@@ -192,8 +193,12 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: Binding(
-            get: { library.current != nil || playback.presented },
-            set: { if !$0 { library.current = nil; playback.presented = false } }
+            get: { showingPlayer },
+            set: { visible in
+                guard !visible else { return }
+                if playback.current == nil { library.current = nil }
+                playback.presented = false
+            }
         ), onDismiss: { library.scheduleRanking() }) {
             PlayingSheet()
         }
@@ -213,10 +218,10 @@ private struct PlayingSheet: View {
     @EnvironmentObject private var playback: NativePlayback
 
     var body: some View {
-        if playback.presented, let item = playback.current {
-            NativeNowPlaying(asset: item).id(item.id)
-        } else if let video = library.current {
+        if let video = library.current {
             WatchScreen(video: video).id(video.id)
+        } else if playback.presented, let item = playback.current {
+            NativeNowPlaying(asset: item).id(item.id)
         }
     }
 }

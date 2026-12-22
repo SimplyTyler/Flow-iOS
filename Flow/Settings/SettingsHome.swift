@@ -69,7 +69,7 @@ private struct SettingPage: Identifiable, Encodable {
         SettingPage("region", "globe", "Language & region", "Content country and device language", "Look & feel",
                     "location, discovery, search, music"),
         SettingPage("playback", "play.circle", "Player & playback", "Autoplay, background audio and speed", "Watching",
-                    "seek, rewind, skip, prefer my media copies, files, buffer, play next"),
+                    "seek, rewind, skip, prefer my media copies, files, buffer, play next, embedded, YouTube, native"),
         SettingPage("quality", "4k.tv", "Quality", "Resolution and adaptive bitrate", "Watching",
                     "bandwidth, data, native media, HD, HLS, network, buffer"),
         SettingPage("content", "rectangle.grid.1x2", "Feeds & content", "Home, Shorts, comments and related videos", "Watching",

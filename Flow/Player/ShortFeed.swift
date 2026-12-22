@@ -37,6 +37,7 @@ private struct ShortImage: View {
 struct ShortFeed: View {
     @EnvironmentObject private var library: Library
     @EnvironmentObject private var playback: NativePlayback
+    @AppStorage("useEmbeddedPlayer") private var useEmbeddedPlayer = true
     @State private var clips = [Video]()
     @State private var index = 0
     @State private var playing: String?
@@ -66,9 +67,15 @@ struct ShortFeed: View {
             }
             .frame(height: 44).padding(.horizontal, 15)
             if let video = current {
-                ShortCard(video: video, inline: playing == video.id && active && playback.current == nil,
+                let showWatch = !useEmbeddedPlayer || library.preferredCopy(for: video.id) != nil
+                ShortCard(video: video, inline: !showWatch && playing == video.id && active && playback.current == nil,
                           canPrevious: index > 0, retry: failed && index == clips.count - 1,
                           play: {
+                              if showWatch {
+                                  playing = nil
+                                  library.play(video, from: clips)
+                                  return
+                              }
                               if playback.current != nil { playback.stop() }
                               playing = video.id
                           },
@@ -78,6 +85,7 @@ struct ShortFeed: View {
                               library.play(video, from: clips)
                           })
                     .id(video.id)
+                    .onChange(of: showWatch) { if $0 { playing = nil } }
                     .transition(.opacity)
                     .task(id: index) {
                         if index > 0, index + 4 >= clips.count { await fetch() }

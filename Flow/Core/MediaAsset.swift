@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // iOS equivalents of Flow's LocalMediaItem, LocalCopySource and DownloadSpace.
 import Foundation
+#if os(iOS)
+import AVFoundation
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -9,11 +12,14 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     let title: String
     let remoteURL: URL?
-    let videoID: String?
+    private(set) var videoID: String?
     let fileExtension: String
     var isAudio: Bool
     var byteCount: Int64 = 0
     var transferID: UUID?
+    // Relative to the current app's Library directory, never an absolute sandbox path.
+    private(set) var hlsPackage: [String]?
+    var isHLS: Bool { fileExtension == "m3u8" }
 
     static let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Media", isDirectory: true)
@@ -22,11 +28,23 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
 
     // Keep absolute sandbox paths out of the catalog. They can change after an app update.
     var localURL: URL {
-        Self.directory.appendingPathComponent(id.uuidString).appendingPathExtension(fileExtension)
+        if let package = packageURL { return package }
+        let ext = Self.fileTypes.contains(fileExtension) ? fileExtension : "m3u8"
+        return Self.directory.appendingPathComponent(id.uuidString).appendingPathExtension(ext)
     }
 
-    var isOffline: Bool { byteCount > 0 && FileManager.default.fileExists(atPath: localURL.path) }
-    var canDownload: Bool { remoteURL != nil && fileExtension != "m3u8" && !isOffline }
+    var isOffline: Bool {
+        guard byteCount > 0, transferID == nil else { return false }
+        if !isHLS { return FileManager.default.fileExists(atPath: localURL.path) }
+        #if os(iOS)
+        guard let url = packageURL, FileManager.default.fileExists(atPath: url.path) else { return false }
+        return AVURLAsset(url: url).assetCache?.isPlayableOffline == true
+        #else
+        return false
+        #endif
+    }
+
+    var canDownload: Bool { remoteURL != nil && !isOffline }
     var playbackURL: URL? { isOffline ? localURL : remoteURL }
 
     init(source: URL, title: String, videoID: String?) throws {
@@ -44,6 +62,99 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
         remoteURL = source.isFileURL ? nil : source
         fileExtension = ext
         isAudio = Self.audioTypes.contains(ext)
+    }
+
+    mutating func associate(with id: String?) throws {
+        guard transferID == nil else { throw MediaError.inProgress }
+        if let id, YouTube.videoID(id) != id { throw MediaError.badAssociation }
+        videoID = id
+    }
+
+    private static var libraryRoot: URL {
+        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    // Only accept AVFoundation movie packages inside this app's Library. Check the
+    // components again on every lookup, including after restoring untrusted JSON.
+    var packageURL: URL? {
+        guard isHLS, let parts = hlsPackage, parts.count == 2,
+              parts.first?.hasPrefix("com.apple.UserManagedAssets.") == true,
+              parts.last?.lowercased().hasSuffix(".movpkg") == true else { return nil }
+        var url = Self.libraryRoot
+        for part in parts {
+            guard !part.isEmpty, part != ".", part != "..", !part.contains("/"),
+                  !part.contains("\\"), !part.contains("\0") else { return nil }
+            url.appendPathComponent(part, isDirectory: true)
+            guard url.standardizedFileURL.resolvingSymlinksInPath().path == url.path else { return nil }
+        }
+        return url
+    }
+
+    mutating func setPackage(_ location: URL?) throws {
+        guard let location else { hlsPackage = nil; return }
+        guard location.isFileURL, ["", "localhost"].contains(location.host ?? "") else {
+            throw MediaError.invalidResponse
+        }
+        let package = location.standardizedFileURL
+        let parent = package.deletingLastPathComponent().deletingLastPathComponent()
+        // System callbacks may use /private/var where Foundation reports /var.
+        guard parent.resolvingSymlinksInPath().path == Self.libraryRoot.path else {
+            throw MediaError.invalidResponse
+        }
+        let previous = hlsPackage
+        hlsPackage = Array(package.pathComponents.suffix(2))
+        guard packageURL != nil else {
+            hlsPackage = previous
+            throw MediaError.invalidResponse
+        }
+    }
+
+    // Validate provider playlists only. AVFoundation chooses the rendition and
+    // handles the media. No media segments or protection data are downloaded here.
+    static func hlsChildren(in text: String, at base: URL) throws -> [URL] {
+        try checkHost(base)
+        let lines = text.split(whereSeparator: { $0.isNewline }).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard lines.first == "#EXTM3U" else { throw MediaError.invalidResponse }
+        var playlists = [URL]()
+        var variant = false
+        var segment = false
+        var hasMedia = false
+        func checked(_ value: String) throws -> URL {
+            guard !value.contains("\\"), !value.contains("{$"),
+                  let url = URL(string: value, relativeTo: base)?.absoluteURL else { throw MediaError.invalidLink }
+            try checkHost(url)
+            return url
+        }
+        for line in lines where !line.isEmpty {
+            if line.hasPrefix("#EXT-X-KEY:") || line.hasPrefix("#EXT-X-SESSION-KEY:") ||
+                line.hasPrefix("#EXT-X-CONTENT-STEERING:") || line.hasPrefix("#EXT-X-DEFINE:") ||
+                line.hasPrefix("#EXT-X-PART:") || line.hasPrefix("#EXT-X-PLAYLIST-TYPE:EVENT") {
+                throw MediaError.unsupportedHLS
+            }
+            if line.hasPrefix("#EXT-X-STREAM-INF:") || line.hasPrefix("#EXTINF:") {
+                guard !variant, !segment else { throw MediaError.invalidResponse }
+                segment = line.hasPrefix("#EXTINF:")
+                variant = !segment
+                continue
+            }
+            if !line.hasPrefix("#") {
+                let url = try checked(line)
+                if variant { playlists.append(url); variant = false }
+                else if segment { hasMedia = true; segment = false }
+                else { throw MediaError.invalidResponse }
+            } else if line.hasPrefix("#EXT-X-"), let start = line.range(of: "URI=\"")?.upperBound {
+                guard let end = line[start...].firstIndex(of: "\"") else { throw MediaError.invalidResponse }
+                let url = try checked(String(line[start..<end]))
+                if line.hasPrefix("#EXT-X-MEDIA:") || line.hasPrefix("#EXT-X-I-FRAME-STREAM-INF:") ||
+                    line.hasPrefix("#EXT-X-IMAGE-STREAM-INF:") { playlists.append(url) }
+            }
+        }
+        guard !variant, !segment, playlists.count <= 128 else { throw MediaError.unsupportedHLS }
+        if hasMedia {
+            guard playlists.isEmpty, lines.contains("#EXT-X-ENDLIST") else { throw MediaError.unsupportedHLS }
+        } else if playlists.isEmpty { throw MediaError.unsupportedHLS }
+        return playlists
     }
 
     static func link(_ input: String) throws -> URL {
@@ -94,9 +205,12 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
 enum MediaError: LocalizedError {
     case unsupported, invalidLink, badAssociation, invalidResponse, incomplete, unreadable, diskFull, storage
     case server(Int)
+    case inProgress, unsupportedHLS
 
     var errorDescription: String? {
         switch self {
+        case .inProgress: return "Wait for the download to finish or cancel it before changing the attached video."
+        case .unsupportedHLS: return "Only unprotected, on-demand HLS from supported providers can be saved offline."
         case .unsupported: return "Choose a supported audio or video file. Direct links need a file extension such as .mp4, .mp3 or .m3u8."
         case .invalidLink: return "Use a direct HTTPS media link. Open YouTube links in Search."
         case .badAssociation: return "This video ID is invalid."

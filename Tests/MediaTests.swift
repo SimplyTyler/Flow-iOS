@@ -15,7 +15,31 @@ enum MediaTests {
         let decoded = try JSONDecoder().decode(MediaAsset.self, from: encoded)
         precondition(decoded == track && decoded.videoID == "abc-123_456")
         let hls = try MediaAsset(source: MediaAsset.link("https://example.com/stream.m3u8"), title: "Live", videoID: nil)
-        precondition(!hls.canDownload && hls.playbackURL == hls.remoteURL)
+        precondition(hls.canDownload && !hls.isOffline && hls.playbackURL == hls.remoteURL)
+        let base = hls.remoteURL!
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nlow.m3u8"
+        let list = try MediaAsset.hlsChildren(in: master, at: base)
+        precondition(list.map(\.absoluteString) == ["https://example.com/low.m3u8"])
+        let media = "#EXTM3U\n#EXTINF:4,\nseg.ts\n#EXT-X-ENDLIST"
+        let segments = try MediaAsset.hlsChildren(in: media, at: base)
+        precondition(segments.isEmpty)
+        for invalid in [
+            "#EXTM3U\n#EXTINF:4,\nseg.ts", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000",
+            media.replacingOccurrences(of: "seg.ts", with: "https://www.youtube.com/seg.ts"),
+            media.replacingOccurrences(of: "seg.ts", with: "http://example.com/clip.ts"),
+            media.replacingOccurrences(of: "#EXTINF", with: "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF")
+        ] {
+            precondition((try? MediaAsset.hlsChildren(in: invalid, at: base)) == nil)
+        }
+        var linked = decoded
+        try linked.associate(with: nil)
+        precondition(linked.videoID == nil && linked.id == decoded.id && linked.localURL == decoded.localURL)
+        precondition((try? linked.associate(with: "not-a-video-id")) == nil)
+        linked.transferID = UUID()
+        precondition((try? linked.associate(with: "abc-123_456")) == nil)
+        var unsafePackage = hls
+        precondition((try? unsafePackage.setPackage(URL(fileURLWithPath: "/tmp/bad.movpkg"))) == nil)
+        precondition(unsafePackage.packageURL == nil)
         let source = URL(fileURLWithPath: "/tmp/Demo.MOV")
         let local = try MediaAsset(source: source, title: "  ../../demo  ", videoID: nil)
         precondition(!local.canDownload && !local.isAudio && local.remoteURL == nil)

@@ -58,9 +58,28 @@ struct WatchMetadata: Sendable {
     var channel: String?
     var avatar: URL?
     var description: String?
+    var mediaLinks = [URL]()
     var commentsToken: String?
     var commentsOff = false
     var related = [Video]()
+
+    // Visible description text only. Discovering a link never contacts its host
+    // and does not imply the uploader grants permission to download it.
+    static func mediaLinks(in text: String) -> [URL] {
+        let sample = String(text.prefix(12_000))
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        let matches = detector.matches(in: sample, range: NSRange(sample.startIndex..., in: sample))
+        var links = [URL]()
+        for match in matches {
+            guard let url = match.url, let host = url.host, host.contains("."), !host.hasSuffix(".local"),
+                  !host.allSatisfy({ $0.isNumber || $0 == "." }),
+                  url.fragment == nil, !links.contains(url),
+                  (try? MediaAsset(source: url, title: "", videoID: nil)) != nil else { continue }
+            links.append(url)
+            if links.count == 6 { break }
+        }
+        return links
+    }
 
     static func load(_ id: String) async throws -> WatchMetadata {
         guard YouTube.videoID(id) == id else { throw YouTube.LookupError.invalidVideo }
@@ -96,6 +115,7 @@ struct WatchMetadata: Sendable {
                 result.subscribers = owner.label("subscriberCountText")
                 result.avatar = owner.object("thumbnail").array("thumbnails").last?.imageURL("url")
                 result.description = info.label("attributedDescription") ?? info.label("description")
+                if let text = result.description { result.mediaLinks = mediaLinks(in: text) }
             }
             let section = item.object("itemSectionRenderer")
             if section.label("sectionIdentifier") == "comment-item-section" {

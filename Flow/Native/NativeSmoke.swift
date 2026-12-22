@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #if DEBUG && targetEnvironment(simulator)
 import AVFoundation
+import UIKit
 import Foundation
 
 /// Runs only when the simulator workflow supplies both launch variables. No
@@ -15,15 +16,18 @@ enum NativeSmoke {
         var errorDescription: String? { message }
     }
 
-    static func runIfNeeded(media: MediaStore, playback: NativePlayback) async {
+    static func runIfNeeded(media: MediaStore, playback: NativePlayback, library: Library) async {
         let env = ProcessInfo.processInfo.environment
-        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["download", "offline"].contains(phase),
+        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["download", "offline", "background", "stream", "saved"].contains(phase),
               let revision = env["FLOW_SMOKE_REVISION"],
               revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil else { return }
         started = true
         let directory = URL.documentsDirectory
         let report = directory.appendingPathComponent("smoke-\(phase).txt")
         let remote = "https://raw.githubusercontent.com/SimplyTyler/Flow-iOS/\(revision)/Tests/Media/fixture.wav"
+        let playlist = String(remote.dropLast("fixture.wav".count)) + "video.m3u8"
+        let video = Video(id: "FlowTest001", title: "Signal test", channel: "Flow")
+        let audio = Video(id: "FlowTest002", title: "Test recording", channel: "Flow")
         var step = "starting"
         func status(_ message: String) {
             try? message.write(to: report, atomically: true, encoding: .utf8)
@@ -42,7 +46,96 @@ enum NativeSmoke {
             }
         }
         do {
-            if phase == "download" {
+            library.playback = playback
+            playback.bind(to: library)
+            if phase == "background" {
+                guard let item = media.assets.first(where: { $0.isOffline && $0.isAudio }) else {
+                    throw Failure("Missing on-device audio")
+                }
+                playback.play(item)
+                try await wait("play before background") { playback.player.currentTime().seconds > 0.15 }
+                playback.setBackground(true)
+                guard playback.playing else { throw Failure("Background audio was disabled by default") }
+                playback.setBackground(false)
+                playback.repeatAll = true
+                try await wait("send Flow to background", timeout: 35) {
+                    UIApplication.shared.applicationState == .background
+                }
+                let before = playback.player.currentTime().seconds
+                try await wait("audio advancing in background", timeout: 20) {
+                    UIApplication.shared.applicationState == .background && playback.player.rate > 0 &&
+                        (playback.player.currentTime().seconds - before >= 0.65 ||
+                         playback.player.currentTime().seconds < before - 1)
+                }
+                playback.pause()
+                status("PASS iOS reported background state with native time advancing")
+            } else if phase == "stream" {
+                step = "link test stream"
+                let link = try media.add(url: playlist, title: video.title, videoID: video.id)
+                let prefs = UserDefaults.standard
+                prefs.set(false, forKey: "preferCopies")
+                guard library.preferredCopy(for: video.id) == nil else { throw Failure("Preference ignored") }
+                prefs.set(false, forKey: "useEmbeddedPlayer")
+                defer {
+                    prefs.removeObject(forKey: "preferCopies")
+                    prefs.removeObject(forKey: "useEmbeddedPlayer")
+                }
+                guard library.preferredCopy(for: video.id)?.id == link.id else {
+                    throw Failure("Native-only route unavailable")
+                }
+                library.openVideo(video.id)
+                guard !library.loadingLink, library.current?.id == video.id, playback.current?.id == link.id,
+                      (playback.player.currentItem?.asset as? AVURLAsset)?.url == link.remoteURL else {
+                    throw Failure("Pasted ID did not route directly to the HTTPS stream")
+                }
+                try await wait("play HTTPS HLS video") {
+                    playback.player.currentTime().seconds >= 0.5 &&
+                        (playback.player.currentItem?.presentationSize.width ?? 0) > 0
+                }
+                playback.pause()
+                guard library.data.history.first?.id == video.id else { throw Failure("No linked watch event") }
+                media.download(link)
+                try await wait("download on-demand HLS package", timeout: 155) {
+                    media.assets.contains { $0.id == link.id && $0.isOffline && $0.transferID == nil }
+                }
+                status("PASS HTTPS HLS picture and progress, native-only routing and offline package")
+            } else if phase == "saved" {
+                guard let local = media.copyForVideo(video.id), local.isOffline,
+                      let package = local.packageURL, let second = media.copyForVideo(audio.id) else {
+                    throw Failure("Missing downloaded HLS or audio after relaunch")
+                }
+                let missing = Video(id: "FlowTest003", title: "Web only", channel: "Flow")
+                library.data.queue = [missing, audio]
+                library.play(video, asMusic: true)
+                guard !playback.canNext,
+                      let asset = playback.player.currentItem?.asset as? AVURLAsset,
+                      asset.url.isFileURL, asset.url.path == package.path else {
+                    throw Failure("AVPlayer skipped the queue or opened a remote stream")
+                }
+                library.toggleQueue(missing)
+                guard playback.canNext else { throw Failure("Native next item unavailable") }
+                try await wait("play downloaded HLS package") {
+                    playback.player.currentTime().seconds > 0.2 &&
+                        (playback.player.currentItem?.presentationSize.width ?? 0) > 0
+                }
+                playback.presented = false
+                try await wait("advance linked queue while minimized") {
+                    playback.current?.id == second.id && playback.player.currentTime().seconds > 0.3
+                }
+                guard !playback.presented, library.current?.id == audio.id,
+                      library.data.queue.isEmpty, library.data.events?[video.id]?.fraction == 1,
+                      library.data.musicIDs?.contains(video.id) == true else {
+                    throw Failure("Missing watch context, completion or music event")
+                }
+                playback.previous()
+                try await wait("previous linked item") {
+                    playback.current?.id == local.id && playback.player.currentTime().seconds > 0.4
+                }
+                playback.presented = true
+                playback.pause()
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                status("PASS offline HLS playback, queue edits, minimized advance, watch history and previous")
+            } else if phase == "download" {
                 step = "import"
                 status("RUN \(step)")
                 let source = directory.appendingPathComponent("fixture.wav")
@@ -73,7 +166,11 @@ enum NativeSmoke {
                 guard try Data(contentsOf: link.localURL) == original else {
                     throw Failure("Downloaded bytes differ from the fixture")
                 }
-                status("PASS import, play, pause, seek, resume, download and byte comparison")
+                let linked = try media.associate(link, with: audio.id)
+                guard linked.id == link.id, media.copyForVideo(audio.id)?.localURL == link.localURL else {
+                    throw Failure("Linking duplicated or lost a saved file")
+                }
+                status("PASS import, play, pause, seek, resume, download, byte comparison and linking")
             } else {
                 step = "restore catalog"
                 status("RUN \(step)")

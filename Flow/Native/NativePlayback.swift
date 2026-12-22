@@ -23,9 +23,14 @@ final class NativePlayback: NSObject, ObservableObject {
     }
     @Published private var queue = [MediaAsset]()
 
-    private static let positionKey = "nativePositions"
+    private weak var library: Library?
+    private var watchVideos = [UUID: Video]()
+    private var musicSelection = false
+    private var lastVisited = 0
+    private var positionKey = "nativePositions"
+    var completed: Bool { finished }
     @Published private var positions = [String: Double]() {
-        didSet { UserDefaults.standard.set(positions, forKey: Self.positionKey) }
+        didSet { UserDefaults.standard.set(positions, forKey: positionKey) }
     }
     var hasHistory: Bool { !positions.isEmpty }
 
@@ -43,7 +48,7 @@ final class NativePlayback: NSObject, ObservableObject {
     private var pausedAt: Date?
     private var wantsPlay = false
     private var ready = false
-    private var finished = false
+    @Published private var finished = false
     private var lastSave = Date.distantPast
     private var playerObservation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
@@ -53,7 +58,7 @@ final class NativePlayback: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        positions = UserDefaults.standard.dictionary(forKey: Self.positionKey) as? [String: Double] ?? [:]
+        positions = UserDefaults.standard.dictionary(forKey: positionKey) as? [String: Double] ?? [:]
         // AVKit can change the rate and time directly through its transport controls.
         playerObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.transportChanged() }
@@ -98,7 +103,57 @@ final class NativePlayback: NSObject, ObservableObject {
 
     // MARK: - Transport
 
-    func play(_ asset: MediaAsset, queue items: [MediaAsset] = []) {
+    func bind(to library: Library) {
+        guard self.library !== library else { return }
+        let old = self.library
+        stop()
+        old?.cancelOpening()
+        old?.playback = nil
+        old?.flush()
+        self.library = library
+        positionKey = library.profileID == "default" ? "nativePositions" : "nativePositions-" + library.profileID
+        positions = UserDefaults.standard.dictionary(forKey: positionKey) as? [String: Double] ?? [:]
+    }
+
+    // Mirror Flow's LocalCopySource on queue changes and download completion.
+    // Preserve previous/next navigation, but never jump over a web-only entry.
+    func syncWatchQueue() {
+        guard let current, watchVideos[current.id] != nil, let library else { return }
+        let active = MediaStore.shared.assets
+        let sources = Dictionary(active.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var resolved = [MediaAsset]()
+        var currentIndex = 0
+        let retained = library.data.queue.isEmpty ? lastVisited : index
+        for (slot, item) in queue.prefix(retained + 1).enumerated() {
+            if slot == index {
+                currentIndex = resolved.count
+                resolved.append(current)
+            } else if let stored = sources[item.id], stored.videoID == item.videoID, stored.playbackURL != nil {
+                resolved.append(stored)
+            }
+        }
+        index = currentIndex
+        lastVisited = max(0, resolved.count - 1)
+        var videos = [UUID: Video]()
+        for item in resolved { videos[item.id] = watchVideos[item.id] }
+        for video in library.data.queue where video.id != current.videoID {
+            guard let source = library.preferredCopy(for: video.id) else { break }
+            // A viewer may explicitly add a previously played video again.
+            resolved.append(source)
+            videos[source.id] = video
+        }
+        watchVideos = videos
+        if queue != resolved { queue = resolved }
+        updateNowPlaying()
+    }
+
+    func play(_ asset: MediaAsset, queue items: [MediaAsset] = [],
+              watching video: Video? = nil, asMusic: Bool = false) {
+        library?.cancelOpening()
+        saveProgress()
+        watchVideos = [:]
+        if let video, asset.videoID == video.id { watchVideos[asset.id] = video }
+        musicSelection = asMusic
         var seen = Set<UUID>()
         queue = items.filter { $0.playbackURL != nil && seen.insert($0.id).inserted }
         if let slot = queue.firstIndex(where: { $0.id == asset.id }) {
@@ -108,12 +163,15 @@ final class NativePlayback: NSObject, ObservableObject {
             queue.insert(asset, at: 0)
             index = 0
         }
+        lastVisited = index
         presented = true
-        if current?.id == asset.id, current?.playbackURL == asset.playbackURL, issue == nil {
+        if current?.id == asset.id, current?.playbackURL == asset.playbackURL,
+           current?.videoID == asset.videoID, issue == nil {
+            selectWatchVideo(asset)
             resume()
             updateNowPlaying()
         } else {
-            loadCurrent()
+            loadCurrent(savePrevious: false)
         }
     }
 
@@ -162,6 +220,8 @@ final class NativePlayback: NSObject, ObservableObject {
         saveProgress()
         detach()
         current = nil
+        library?.current = nil
+        watchVideos.removeAll()
         presented = false
         queue.removeAll()
         index = 0
@@ -174,9 +234,13 @@ final class NativePlayback: NSObject, ObservableObject {
     func forget(_ id: UUID) {
         if current?.id == id {
             stop()
-        } else if let removed = queue.firstIndex(where: { $0.id == id }) {
-            queue.remove(at: removed)
-            if removed < index { index -= 1 }
+        } else {
+            for removed in queue.indices.reversed() where queue[removed].id == id {
+                queue.remove(at: removed)
+                if removed < index { index -= 1 }
+                if removed <= lastVisited { lastVisited = max(0, lastVisited - 1) }
+            }
+            watchVideos[id] = nil
             updateNowPlaying()
         }
         positions.removeValue(forKey: id.uuidString)
@@ -201,14 +265,25 @@ final class NativePlayback: NSObject, ObservableObject {
         lastSave = .distantPast
     }
 
-    private func loadCurrent() {
+    private func selectWatchVideo(_ asset: MediaAsset) {
+        guard let video = watchVideos[asset.id], video.id == asset.videoID else {
+            library?.current = nil
+            return
+        }
+        library?.selectVideo(video, asMusic: musicSelection)
+        syncWatchQueue()
+    }
+
+    private func loadCurrent(savePrevious: Bool = true) {
         guard queue.indices.contains(index) else { return }
-        saveProgress()
+        if savePrevious { saveProgress() }
+        lastVisited = max(lastVisited, index)
         detach()
         // A queued link may have finished downloading during the previous item.
         let asset = MediaStore.shared.assets.first { $0.id == queue[index].id } ?? queue[index]
         queue[index] = asset
         current = asset
+        selectWatchVideo(asset)
         setBackground(background)
         guard let url = asset.playbackURL else {
             fail("This item is unavailable. Import it again or check its link.")
@@ -216,7 +291,7 @@ final class NativePlayback: NSObject, ObservableObject {
         }
         installCommands()
         let item = AVPlayerItem(url: url)
-        player.defaultRate = Float(NativePolicy.playbackRate(music: asset.isAudio))
+        player.defaultRate = Float(NativePolicy.playbackRate(music: asset.isAudio || musicSelection))
         if !url.isFileURL {
             let prefs = UserDefaults.standard
             item.preferredForwardBufferDuration = min(120, max(0, prefs.double(forKey: "nativeBufferSeconds")))
@@ -245,7 +320,8 @@ final class NativePlayback: NSObject, ObservableObject {
         ready = true
         loading = false
         duration = item.duration.seconds.isFinite ? max(0, item.duration.seconds) : 0
-        if recordHistory, !DeepFlow.active, let position = positions[current.id.uuidString] {
+        let watchPosition = watchVideos[current.id].flatMap { library?.data.positions[$0.id]?.seconds }
+        if recordHistory, !DeepFlow.active, let position = positions[current.id.uuidString] ?? watchPosition {
             let start = NativePolicy.start(position: position, duration: duration, audio: current.isAudio)
             if start > 0 { seek(to: start) }
         }
@@ -321,6 +397,9 @@ final class NativePlayback: NSObject, ObservableObject {
         guard time.isFinite, time > 0 else { return }
         seconds = time
         lastSave = Date()
+        if let video = watchVideos[current.id], video.id == current.videoID {
+            library?.record(video, seconds: time, duration: duration)
+        }
         let saved = NativePolicy.start(position: time, duration: duration, audio: current.isAudio)
         if saved > 0 {
             positions[current.id.uuidString] = saved
@@ -336,8 +415,23 @@ final class NativePlayback: NSObject, ObservableObject {
         playing = false
         loading = false
         pausedAt = nil
-        if recordHistory, !DeepFlow.active { positions.removeValue(forKey: current.id.uuidString) }
-        if canNext { next() } else { updateNowPlaying() }
+        if recordHistory, !DeepFlow.active {
+            positions.removeValue(forKey: current.id.uuidString)
+            if let video = watchVideos[current.id], video.id == current.videoID, duration > 0 {
+                library?.record(video, seconds: duration, duration: duration)
+            }
+        }
+        syncWatchQueue()
+        if canNext {
+            next()
+        } else if watchVideos[current.id] != nil,
+                  let (video, asset) = library?.nextNativePick(excluding: Set(watchVideos.values.map(\.id))) {
+            watchVideos[asset.id] = video
+            queue.append(asset)
+            next()
+        } else {
+            updateNowPlaying()
+        }
     }
 
     private func fail(_ message: String) {
@@ -417,6 +511,10 @@ final class NativePlayback: NSObject, ObservableObject {
             MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count
         ]
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if let video = watchVideos[current.id] {
+            info[MPMediaItemPropertyTitle] = video.title
+            info[MPMediaItemPropertyArtist] = video.channel
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 }

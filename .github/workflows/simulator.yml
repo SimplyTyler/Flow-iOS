@@ -72,16 +72,21 @@ jobs:
           mkdir -p "$documents"
           cp Tests/Media/fixture.wav "$documents/fixture.wav"
           xcrun simctl ui "$DEVICE" appearance dark
-          for phase in download offline; do
+          for phase in download offline background stream saved; do
             report="$documents/smoke-$phase.txt"
             pid="$(SIMCTL_CHILD_FLOW_SMOKE_PHASE="$phase" SIMCTL_CHILD_FLOW_SMOKE_REVISION="$GITHUB_SHA" \
               xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"
             deadline=$((SECONDS + 310))
             previous=""
+            switched=no
             while true; do
               text="Waiting for $phase test to start"
               if [[ -f "$report" ]]; then text="$(cat "$report")"; fi
               if [[ "$text" != "$previous" ]]; then echo "$text"; previous="$text"; fi
+              if [[ "$text" == "RUN send Flow to background" && "$switched" == no ]]; then
+                xcrun simctl launch "$DEVICE" com.apple.Preferences
+                switched=yes
+              fi
               case "$text" in
                 PASS*) break ;;
                 FAIL*) exit 1 ;;
@@ -94,6 +99,8 @@ jobs:
             done
             if [[ "$phase" == offline ]]; then
               xcrun simctl io "$DEVICE" screenshot native-player.png
+            elif [[ "$phase" == saved || "$phase" == stream ]]; then
+              xcrun simctl io "$DEVICE" screenshot "native-$phase.png"
             fi
             xcrun simctl terminate "$DEVICE" "$app"
           done
@@ -158,7 +165,7 @@ jobs:
           name: simulator
           path: |
             home-*.png
-            native-player.png
+            native-*.png
             search-*.png
             screen-*.png
           retention-days: 3

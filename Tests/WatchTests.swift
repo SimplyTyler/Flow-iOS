@@ -22,6 +22,12 @@ enum WatchTests {
         let meta = try WatchMetadata.parse(JSONSerialization.data(withJSONObject: root), id: "M7lc1UVf-VE")
         precondition(meta.channel == "Example" && meta.description == "Demo" && meta.avatar == nil)
         precondition(meta.posted == "1 year ago" && meta.views == "2M views" && meta.commentsToken == "test")
+        let links = WatchMetadata.mediaLinks(in: """
+            Stream https://media.example.com/episode/master.m3u8 or https://media.example.com/audio.m4a
+            https://www.youtube.com/test.mp4 https://media.example.com/audio.m4a https://media.example.com/notes.pdf
+            http://example.com/file.mp3 https://127.0.0.1/test.mp4
+            """)
+        precondition(links.map(\.lastPathComponent) == ["master.m3u8", "audio.m4a"])
         let payload: Object = [
             "key": "one", "author": ["displayName": "Example", "avatarThumbnailUrl": "https://yt3.ggpht.com/avatar"],
             "properties": ["commentId": "ID", "content": ["content": "An example"]]

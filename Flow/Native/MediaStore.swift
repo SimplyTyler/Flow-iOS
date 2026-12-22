@@ -4,9 +4,10 @@ import AVFoundation
 import SwiftUI
 
 @MainActor
-final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
+final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate, AVAssetDownloadDelegate {
     static let shared = MediaStore()
     static let sessionIdentifier = (Bundle.main.bundleIdentifier ?? "io.github.simplytyler.flow") + ".downloads"
+    static let hlsSessionIdentifier = sessionIdentifier + ".hls"
 
     @Published private(set) var assets: [MediaAsset] = []
     @Published private(set) var progress: [UUID: Double] = [:]
@@ -16,8 +17,9 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     private var transfers: [UUID: URLSessionTask] = [:]
     private var validating = Set<UUID>()
     private var checkedBytes: [UUID: Int64] = [:]
-    private var eventsDelivered = false
-    private var completions: [() -> Void] = []
+    private var preparing: [UUID: Task<Void, Never>] = [:]
+    private var eventsDelivered = Set<String>()
+    private var completions: [String: [() -> Void]] = [:]
     private var readOnly = false
 
     private lazy var session: URLSession = {
@@ -30,6 +32,15 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         // Callbacks on the serial main queue allow us to move Apple's temporary file
         // synchronously and keep the download catalog isolated to the main actor.
         return URLSession(configuration: config, delegate: self, delegateQueue: .main)
+    }()
+
+    private lazy var hlsSession: AVAssetDownloadURLSession = {
+        let config = URLSessionConfiguration.background(withIdentifier: Self.hlsSessionIdentifier)
+        config.sessionSendsLaunchEvents = true
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        return AVAssetDownloadURLSession(configuration: config, assetDownloadDelegate: self, delegateQueue: .main)
     }()
 
     private override init() {
@@ -49,9 +60,13 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
             readOnly = true
             issue = "Flow couldn’t open the media library. Existing files have been kept."
         }
-        let pending = Set(assets.compactMap(\.transferID))
+        let direct = Set(assets.filter { !$0.isHLS }.compactMap(\.transferID))
+        let hls = Set(assets.filter { $0.isHLS }.compactMap(\.transferID))
         session.getAllTasks { [weak self] tasks in
-            DispatchQueue.main.async { self?.restore(tasks, pending: pending) }
+            DispatchQueue.main.async { self?.restore(tasks, pending: direct, hls: false) }
+        }
+        hlsSession.getAllTasks { [weak self] tasks in
+            DispatchQueue.main.async { self?.restore(tasks, pending: hls, hls: true) }
         }
     }
 
@@ -82,6 +97,14 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         let asset = try MediaAsset(source: source, title: title, videoID: videoID)
         try upsert(asset)
         return asset
+    }
+
+    @discardableResult
+    func associate(_ asset: MediaAsset, with videoID: String?) throws -> MediaAsset {
+        guard var current = assets.first(where: { $0.id == asset.id }) else { throw MediaError.unreadable }
+        try current.associate(with: videoID)
+        try upsert(current)
+        return current
     }
 
     @discardableResult
@@ -165,15 +188,49 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
               item.transferID == nil, let url = item.remoteURL else { return }
         do {
             try Self.checkCapacity(remaining: 0)
+            _ = try MediaAsset.link(url.absoluteString)
+            if item.isHLS {
+                try removePackage(item)
+                try item.setPackage(nil)
+                item.byteCount = 0
+            }
             let token = UUID()
             item.transferID = token
             try upsert(item)
+            if item.isHLS {
+                prepareHLS(item, url: url, token: token)
+                return
+            }
             let task = session.downloadTask(with: url)
             task.taskDescription = token.uuidString
             transfers[token] = task
             progress[item.id] = 0
             task.resume()
         } catch { issue = error.localizedDescription }
+    }
+
+    private func prepareHLS(_ item: MediaAsset, url: URL, token: UUID) {
+        progress[item.id] = 0
+        preparing[token] = Task {
+            defer { preparing[token] = nil }
+            do {
+                let asset = try await HLSStore.prepare(url)
+                try Task.checkCancellation()
+                guard assets.contains(where: { $0.transferID == token }) else { return }
+                try Self.checkCapacity(remaining: 0)
+                let config = AVAssetDownloadConfiguration(asset: asset, title: item.title)
+                let task = hlsSession.makeAssetDownloadTask(downloadConfiguration: config)
+                task.taskDescription = token.uuidString
+                transfers[token] = task
+                task.resume()
+            } catch { endTransfer(token, error: error) }
+        }
+    }
+
+    private func removePackage(_ item: MediaAsset) throws {
+        guard let url = item.packageURL, FileManager.default.fileExists(atPath: url.path),
+              !assets.contains(where: { $0.id != item.id && $0.packageURL == url }) else { return }
+        try FileManager.default.removeItem(at: url)
     }
 
     func cancel(_ asset: MediaAsset) {
@@ -187,20 +244,27 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         do {
             try save(assets.filter { $0.id != item.id })
             if let token = item.transferID { clearTask(token, id: item.id) }
-            if item.isOffline { try FileManager.default.removeItem(at: item.localURL) }
+            if item.isHLS { try removePackage(item) }
+            else if item.isOffline { try FileManager.default.removeItem(at: item.localURL) }
         } catch { issue = error.localizedDescription }
     }
 
     func removeDownload(_ asset: MediaAsset) {
         guard var item = assets.first(where: { $0.id == asset.id }), item.isOffline, item.remoteURL != nil else { return }
         do {
-            try FileManager.default.removeItem(at: item.localURL)
+            if item.isHLS {
+                try removePackage(item)
+                try item.setPackage(nil)
+            } else {
+                try FileManager.default.removeItem(at: item.localURL)
+            }
             item.byteCount = 0
             try upsert(item)
         } catch { issue = error.localizedDescription }
     }
 
     private func clearTask(_ token: UUID, id: UUID) {
+        preparing.removeValue(forKey: token)?.cancel()
         transfers.removeValue(forKey: token)?.cancel()
         checkedBytes[token] = nil
         progress[id] = nil
@@ -210,14 +274,22 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         guard var item = assets.first(where: { $0.transferID == token }) else { return }
         clearTask(token, id: item.id)
         item.transferID = nil
+        if item.isHLS {
+            do {
+                try removePackage(item)
+                try item.setPackage(nil)
+            } catch { issue = error.localizedDescription }
+            item.byteCount = 0
+        }
         if let error { issue = error.localizedDescription }
         do { try upsert(item) } catch { issue = error.localizedDescription }
     }
 
-    private func restore(_ tasks: [URLSessionTask], pending: Set<UUID>) {
+    private func restore(_ tasks: [URLSessionTask], pending: Set<UUID>, hls: Bool) {
         for task in tasks {
             guard let token = task.taskDescription.flatMap(UUID.init(uuidString:)),
-                  let item = assets.first(where: { $0.transferID == token }) else {
+                  let item = assets.first(where: { $0.transferID == token }), item.isHLS == hls,
+                  !hls || (task as? AVAssetDownloadTask)?.urlAsset.url == item.remoteURL else {
                 task.cancel()
                 continue
             }
@@ -227,6 +299,10 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
         for token in pending where transfers[token] == nil && !validating.contains(token) {
             guard let item = assets.first(where: { $0.transferID == token }) else { continue }
+            if hls {
+                validateHLS(item, token: token)
+                continue
+            }
             let staging = stagedURL(item, token: token)
             if FileManager.default.fileExists(atPath: staging.path) {
                 validateTransfer(item, token: token, staging: staging)
@@ -275,18 +351,78 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
         }
     }
 
+    // Persist only AVFoundation's callback location. On iOS 18 the early callback
+    // may arrive before the package exists. Neither callback alone proves completion.
+    private func rememberPackage(_ task: AVAssetDownloadTask, location: URL) {
+        guard let token = task.taskDescription.flatMap(UUID.init(uuidString:)),
+              var item = assets.first(where: { $0.isHLS && $0.transferID == token }) else { return }
+        do {
+            try item.setPackage(location)
+            try upsert(item)
+        } catch { endTransfer(token, error: error) }
+    }
+
+    private func validateHLS(_ item: MediaAsset, token: UUID) {
+        guard validating.insert(token).inserted else { return }
+        progress[item.id] = 1
+        Task {
+            defer {
+                validating.remove(token)
+                completeIfReady()
+            }
+            do {
+                let verified = try await HLSStore.validate(item)
+                guard assets.contains(where: { $0.transferID == token && $0.hlsPackage == item.hlsPackage })
+                else { return }
+                try upsert(verified)
+                clearTask(token, id: item.id)
+            } catch { endTransfer(token, error: error) }
+        }
+    }
+
     func finishBackgroundEvents(identifier: String, completionHandler: @escaping () -> Void) {
-        guard identifier == Self.sessionIdentifier else { completionHandler(); return }
-        completions.append(completionHandler)
+        guard identifier == Self.sessionIdentifier || identifier == Self.hlsSessionIdentifier
+        else { completionHandler(); return }
+        completions[identifier, default: []].append(completionHandler)
         completeIfReady()
     }
 
     private func completeIfReady() {
-        guard eventsDelivered, validating.isEmpty, !completions.isEmpty else { return }
-        eventsDelivered = false
-        let handlers = completions
-        completions.removeAll()
-        handlers.forEach { $0() }
+        guard validating.isEmpty else { return }
+        for identifier in eventsDelivered.intersection(completions.keys) {
+            eventsDelivered.remove(identifier)
+            let handlers = completions.removeValue(forKey: identifier)
+            handlers?.forEach { $0() }
+        }
+    }
+
+    @available(iOS 18.0, *)
+    nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
+                                willDownloadTo location: URL) {
+        MainActor.assumeIsolated { rememberPackage(assetDownloadTask, location: location) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
+                                didFinishDownloadingTo location: URL) {
+        MainActor.assumeIsolated { rememberPackage(assetDownloadTask, location: location) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, assetDownloadTask: AVAssetDownloadTask,
+                                didLoad timeRange: CMTimeRange, totalTimeRangesLoaded loadedTimeRanges: [NSValue],
+                                timeRangeExpectedToLoad: CMTimeRange) {
+        let expected = timeRangeExpectedToLoad.duration.seconds
+        let loaded = loadedTimeRanges.reduce(0.0) { $0 + $1.timeRangeValue.duration.seconds }
+        guard expected.isFinite, expected > 0, loaded.isFinite else { return }
+        MainActor.assumeIsolated {
+            guard let token = assetDownloadTask.taskDescription.flatMap(UUID.init(uuidString:)),
+                  let item = assets.first(where: { $0.isHLS && $0.transferID == token }) else { return }
+            let fraction = min(0.995, loaded / expected)
+            guard fraction - (progress[item.id] ?? 0) >= 0.005 else { return }
+            do {
+                try Self.checkCapacity(remaining: 0)
+                progress[item.id] = fraction
+            } catch { endTransfer(token, error: error) }
+        }
     }
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
@@ -315,13 +451,20 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate {
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, let token = task.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
-        MainActor.assumeIsolated { self.endTransfer(token, error: error) }
+        guard let token = task.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
+        MainActor.assumeIsolated {
+            if let error { endTransfer(token, error: error) }
+            else if task is AVAssetDownloadTask,
+                    let item = assets.first(where: { $0.isHLS && $0.transferID == token }) {
+                validateHLS(item, token: token)
+            }
+        }
     }
 
     nonisolated func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         MainActor.assumeIsolated {
-            eventsDelivered = true
+            guard let identifier = session.configuration.identifier else { return }
+            eventsDelivered.insert(identifier)
             completeIfReady()
         }
     }

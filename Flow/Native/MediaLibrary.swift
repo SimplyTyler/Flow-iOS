@@ -7,6 +7,16 @@ extension MediaStore {
         let copies = assets.filter { $0.videoID == id }
         return copies.first(where: { $0.isOffline }) ?? copies.first { $0.playbackURL != nil }
     }
+
+    // Finish the old watch session only after the new association is durable.
+    // Stopping preserves resume progress and leaves unrelated playback alone.
+    fileprivate func changeAttachment(_ asset: MediaAsset, to id: String?, playback: NativePlayback) throws {
+        let previous = assets.first { $0.id == asset.id }?.videoID
+        let updated = try associate(asset, with: id)
+        if previous != nil, previous != updated.videoID, playback.current?.id == asset.id {
+            playback.stop()
+        }
+    }
 }
 
 extension MediaAsset {
@@ -15,9 +25,10 @@ extension MediaAsset {
     var subtitle: String {
         if isOffline {
             let size = ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
-            return "On device · \(fileExtension.uppercased()) · \(size)"
+            let format = isHLS ? "HLS" : fileExtension.uppercased()
+            return "On device · \(format) · \(size)"
         }
-        if fileExtension == "m3u8" { return "Live or on demand · HLS" }
+        if isHLS { return "HLS · \(remoteURL?.host ?? "Stream")" }
         return remoteURL?.host ?? "File unavailable"
     }
 }
@@ -146,7 +157,7 @@ struct MediaLibraryScreen: View {
             Text("No downloads in progress.").foregroundStyle(.secondary)
         } else {
             EmptyPanel(icon: "arrow.down.circle", title: filter == 0 ? "Bring your media into Flow" : "Nothing saved offline",
-                       detail: "Import a song or video from Files, or add a direct link you have permission to use. YouTube links open in the embedded player.")
+                       detail: "Import a song or video from Files, or add a direct media link you have permission to use. Eligible on-demand HLS streams can be saved offline.")
             Button { adding = true } label: { Label("Add media", systemImage: "plus") }
         }
     }
@@ -162,6 +173,10 @@ struct MediaLibraryScreen: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                         Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if item.videoID != nil {
+                            Label("Attached to a video", systemImage: "paperclip")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if let progress = media.progress[item.id] {
                             ProgressView(value: progress).accessibilityLabel("Download progress")
                         }
@@ -174,6 +189,10 @@ struct MediaLibraryScreen: View {
             .disabled(item.playbackURL == nil)
             MediaDownloadButton(asset: item)
             Menu {
+                if let id = item.videoID {
+                    Link("Open in YouTube", destination: YouTube.watchURL(for: id))
+                    DetachMediaButton(asset: item)
+                }
                 if item.isOffline && item.remoteURL != nil {
                     Button("Remove download", role: .destructive) {
                         removeOnlyFile = true
@@ -224,30 +243,73 @@ struct MediaDownloadButton: View {
 
 struct MediaCopyControls: View {
     @EnvironmentObject private var media: MediaStore
-    @EnvironmentObject private var playback: NativePlayback
     @EnvironmentObject private var library: Library
+    @Environment(\.dismiss) private var dismiss
     @State private var adding = false
     let video: Video
 
     var body: some View {
-        HStack {
-            if let copy = media.copyForVideo(video.id) {
-                Button {
-                    library.current = nil
-                    playback.play(copy)
-                } label: {
-                    Label(copy.isOffline ? "Play offline copy" : "Play my link", systemImage: "play.fill")
+        let copies = media.assets.filter { $0.videoID == video.id }
+        let groups = Dictionary(grouping: copies, by: \.isOffline)
+        let ordered = (groups[true] ?? []) + (groups[false] ?? [])
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(ordered) { copy in
+                HStack(spacing: 10) {
+                    Button {
+                        dismiss()
+                        library.playNative(copy, for: video)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.circle.fill").font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(copy.title).lineLimit(2)
+                                Text(copy.subtitle).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .disabled(copy.playbackURL == nil)
+                    .accessibilityLabel("Play \(copy.title), \(copy.subtitle)")
+                    MediaDownloadButton(asset: copy)
+                    Menu {
+                        DetachMediaButton(asset: copy)
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 36, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Manage \(copy.title)")
                 }
-                Spacer()
-                MediaDownloadButton(asset: copy)
-            } else {
-                Button { adding = true } label: {
-                    Label("Attach my copy", systemImage: "paperclip")
+                Divider()
+            }
+            if let issue = media.issue {
+                HStack {
+                    Text(issue).font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Dismiss") { media.issue = nil }
                 }
+            }
+            Button { adding = true } label: {
+                Label(copies.isEmpty ? "Attach my copy" : "Attach another copy", systemImage: "paperclip")
+                    .frame(minHeight: 44)
             }
         }
         .font(.subheadline.weight(.medium))
         .sheet(isPresented: $adding) { AddMedia(video: video) {} }
+    }
+}
+
+private struct DetachMediaButton: View {
+    @EnvironmentObject private var media: MediaStore
+    @EnvironmentObject private var playback: NativePlayback
+    let asset: MediaAsset
+    var body: some View {
+        Button {
+            do { try media.changeAttachment(asset, to: nil, playback: playback) }
+            catch { media.issue = error.localizedDescription }
+        } label: {
+            Label("Detach from video", systemImage: "minus.circle")
+        }
+        .disabled(asset.transferID != nil)
     }
 }
 
@@ -270,6 +332,16 @@ struct AddMedia: View {
                         Text(video.title).font(.headline)
                         Text("Attach a file or direct link you own or have permission to use. Flow can open your copy whenever you select this video.")
                             .font(.footnote).foregroundStyle(.secondary)
+                        if media.assets.contains(where: { $0.videoID != video.id && ($0.remoteURL != nil || $0.isOffline) }) {
+                            NavigationLink {
+                                ExistingMediaPicker(video: video) {
+                                    didAdd()
+                                    dismiss()
+                                }
+                            } label: {
+                                Label("Choose from Downloads & files", systemImage: "arrow.down.circle")
+                            }
+                        }
                     }
                 }
                 Section {
@@ -286,11 +358,11 @@ struct AddMedia: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                         .lineLimit(1...3)
                     Button("Add link") { save(download: false) }.disabled(address.isEmpty)
-                    Button("Add and download") { save(download: true) }.disabled(address.isEmpty || streamingOnly)
+                    Button("Add and download") { save(download: true) }.disabled(address.isEmpty)
                 } header: {
                     Text("Direct media link")
                 } footer: {
-                    Text("Use an HTTPS link to a supported file such as MP4, M4A or MP3. HLS playlists (.m3u8) stream only. YouTube watch links don’t provide files. Links are stored on this device.")
+                    Text("Use a direct HTTPS link to a file such as MP4, M4A or MP3, or an HLS playlist (.m3u8). Only eligible, unprotected on-demand streams can be saved offline. Open YouTube watch links in Search. Links stay on this device.")
                 }
                 if let errorText {
                     Label(errorText, systemImage: "exclamationmark.circle")
@@ -323,16 +395,102 @@ struct AddMedia: View {
     }
 
     private var resolvedTitle: String { title.isEmpty ? video?.title ?? "" : title }
-    private var streamingOnly: Bool { (try? MediaAsset.link(address))?.pathExtension.lowercased() == "m3u8" }
 
     private func save(download: Bool) {
         do {
-            let asset = try media.add(url: address, title: resolvedTitle, videoID: video?.id)
-            if download { media.download(asset) }
+            let source = try MediaAsset.link(address)
+            let existing = media.assets.filter { $0.remoteURL == source }
+            let asset: MediaAsset
+            if let match = existing.first(where: { $0.videoID == video?.id }) {
+                asset = match
+            } else if let video, let match = existing.first(where: { $0.videoID == nil }) {
+                asset = try media.associate(match, with: video.id)
+            } else if let match = existing.first {
+                guard video == nil else {
+                    errorText = "This link is attached to another video. Choose it from Downloads & files to move it."
+                    return
+                }
+                asset = match
+            } else {
+                asset = try media.add(url: address, title: resolvedTitle, videoID: video?.id)
+            }
+            if download && asset.canDownload { media.download(asset) }
             didAdd()
             dismiss()
         } catch {
             errorText = error.localizedDescription
         }
+    }
+}
+
+private struct ExistingMediaPicker: View {
+    @EnvironmentObject private var media: MediaStore
+    @EnvironmentObject private var playback: NativePlayback
+    @State private var query = ""
+    @State private var moving: MediaAsset?
+    @State private var issue: String?
+    let video: Video
+    let didAttach: () -> Void
+
+    private var matches: [MediaAsset] {
+        media.assets.filter { item in
+            item.videoID != video.id && (item.remoteURL != nil || item.isOffline) &&
+                (query.isEmpty || item.title.localizedCaseInsensitiveContains(query) ||
+                 item.remoteURL?.host?.localizedCaseInsensitiveContains(query) == true)
+        }
+    }
+
+    var body: some View {
+        let items = matches
+        List {
+            Section {
+                if items.isEmpty { Text("No matching media.").foregroundStyle(.secondary) }
+                ForEach(items) { item in
+                    Button {
+                        if item.videoID == nil { attach(item) }
+                        else { moving = item }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.symbol).frame(width: 32)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title).font(.body.weight(.medium)).lineLimit(2)
+                                Text(item.subtitle).font(.caption).foregroundStyle(.secondary)
+                                if item.transferID != nil {
+                                    Text("Available when the download finishes").font(.caption)
+                                } else if item.videoID != nil {
+                                    Label("Attached to another video", systemImage: "paperclip").font(.caption)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .disabled(item.transferID != nil)
+                    .buttonStyle(.plain)
+                }
+            } footer: {
+                Text("Attach a file or link to “\(video.title)” without creating a second copy. Detaching it keeps it in Downloads & files.")
+            }
+        }
+        .navigationTitle("Downloads & files").navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: "Find a file or link")
+        .confirmationDialog("Move attachment?", isPresented: Binding(
+            get: { moving != nil }, set: { if !$0 { moving = nil } }
+        ), titleVisibility: .visible, presenting: moving) { item in
+            Button("Move attachment") { attach(item) }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text("“\(item.title)” will detach from the other video and attach to “\(video.title)”. Your file or link stays in Flow.")
+        }
+        .alert("Couldn’t attach media", isPresented: Binding(
+            get: { issue != nil }, set: { if !$0 { issue = nil } }
+        )) { Button("OK") { issue = nil } } message: { Text(issue ?? "") }
+    }
+
+    private func attach(_ item: MediaAsset) {
+        do {
+            try media.changeAttachment(item, to: video.id, playback: playback)
+            didAttach()
+        } catch { issue = error.localizedDescription }
     }
 }

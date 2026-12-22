@@ -183,11 +183,13 @@ struct PreferenceDetails: View {
     @ViewBuilder private var downloads: some View {
         let copies = media.assets.filter { $0.isOffline }
         let bytes = copies.reduce(Int64(0)) { $0 + $1.byteCount }
-        Section("On device") {
+        Section {
             MediaLibraryLink()
             LabeledContent("Offline files", value: "\(copies.count)")
             LabeledContent("Offline storage", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
             LabeledContent("Downloading", value: "\(media.progress.count)")
+        } header: { Text("On device") } footer: {
+            Text("Save supported files or unprotected, on-demand HLS streams from direct links you have permission to use. Live streams require a connection. Downloads can use cellular data.")
         }
         Section {
             Button("Clear HTTP cache", role: .destructive) { clearCache = true }
@@ -225,6 +227,7 @@ struct PreferenceDetails: View {
 private struct PlayerPreferences: View {
     @AppStorage("nativeBackground") private var background = true
     @AppStorage("preferCopies") private var preferCopies = true
+    @AppStorage("useEmbeddedPlayer") private var useEmbeddedPlayer = true
     @AppStorage("resumeRewind") private var rewind = 0
     @AppStorage("seekInterval") private var seek = 10
     @AppStorage("playbackSpeed") private var speed = 1.0
@@ -242,8 +245,19 @@ private struct PlayerPreferences: View {
             Toggle("Always play music at 1×", isOn: $music)
         }
         Section {
+            Toggle("Use YouTube’s embedded player", isOn: $useEmbeddedPlayer)
+            if useEmbeddedPlayer {
+                Toggle("Prefer my media copies", isOn: $preferCopies)
+            }
+        } header: { Text("YouTube videos, music and Shorts") } footer: {
+            if useEmbeddedPlayer {
+                Text("Turn on “Prefer my media copies” to play attached files and direct links in Flow’s native player first.")
+            } else {
+                Text("Flow uses your attached files and direct links. Without a copy, you can attach one or tap to open YouTube from the watch page.")
+            }
+        }
+        Section {
             Toggle("Background audio", isOn: $background)
-            Toggle("Prefer my media copies", isOn: $preferCopies)
             Picker("Seek interval", selection: $seek) {
                 ForEach([5, 10, 15, 30], id: \.self) { value in Text("\(value) seconds").tag(value) }
             }
@@ -252,7 +266,7 @@ private struct PlayerPreferences: View {
                 ForEach([5, 10, 15, 30], id: \.self) { value in Text("\(value) seconds").tag(value) }
             }
         } header: { Text("Native player") } footer: {
-            Text("For files and direct media links. Rewind applies after 30 seconds on pause. If you attach a copy to a video, Flow can play that copy when you select the video.")
+            Text("Background audio works with your files and direct media links, including HLS streams. Rewind applies after 30 seconds on pause.")
         }
     }
 }

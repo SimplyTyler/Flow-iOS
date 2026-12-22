@@ -2,7 +2,7 @@
 import SwiftUI
 import AVKit
 
-private struct MoviePlayer: UIViewControllerRepresentable {
+struct MoviePlayer: UIViewControllerRepresentable {
     let player: AVPlayer
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -51,10 +51,16 @@ private struct NativeAudioBar: View {
                 HStack(spacing: 4) {
                     Button { playback.presented = true } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: asset.symbol)
-                                .frame(width: 38, height: 38)
-                                .background(colors.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-                                .foregroundColor(colors.primary)
+                            if let id = asset.videoID {
+                                NativeArtwork(videoID: id, symbol: asset.symbol, compact: true)
+                                    .frame(width: 54, height: 38)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                            } else {
+                                Image(systemName: asset.symbol)
+                                    .frame(width: 38, height: 38)
+                                    .background(colors.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                                    .foregroundColor(colors.primary)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(asset.title).font(.subheadline.bold()).lineLimit(1)
                                 Text(playback.issue == nil ? asset.subtitle : "Playback error")
@@ -95,9 +101,7 @@ struct NativeNowPlaying: View {
     @EnvironmentObject private var media: MediaStore
     @Environment(\.flowColors) private var colors
     @Environment(\.dismiss) private var dismiss
-    @State private var scrubbing: Double?
     @State private var showFormats = false
-    @AppStorage("seekInterval") private var seekInterval = 10
     let asset: MediaAsset
 
     private var item: MediaAsset { media.assets.first { $0.id == asset.id } ?? asset }
@@ -123,28 +127,10 @@ struct NativeNowPlaying: View {
                             Spacer(minLength: 0)
                             MediaDownloadButton(asset: item)
                         }
-                        if let issue = playback.issue {
-                            Label(issue, systemImage: "exclamationmark.circle").font(.callout)
-                            Button("Retry", action: playback.retry).buttonStyle(.bordered)
-                        } else if playback.loading {
-                            ProgressView("Loading media…")
-                        }
-                        if let error = media.issue {
-                            Button { media.issue = nil } label: {
-                                Label(error, systemImage: "exclamationmark.circle")
-                                    .font(.callout).multilineTextAlignment(.leading)
-                            }
-                        }
-                        if asset.isAudio && playback.duration > 0 { timeline }
-                        transport
+                        NativePlaybackNotice()
+                        NativeTransport(audio: asset.isAudio)
                         HStack {
-                            Button { playback.repeatAll.toggle() } label: {
-                                Image(systemName: "repeat")
-                                    .foregroundColor(playback.repeatAll ? colors.primary : colors.subtle)
-                                    .frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("Repeat queue")
-                            .accessibilityValue(playback.repeatAll ? "On" : "Off")
+                            RepeatButton()
                             Button { showFormats = true } label: {
                                 Image(systemName: "waveform.path.ecg").frame(width: 44, height: 44)
                             }
@@ -192,6 +178,57 @@ struct NativeNowPlaying: View {
             .padding(.top, 16).padding(.horizontal, 36)
             .accessibilityHidden(true)
     }
+}
+
+private struct RepeatButton: View {
+    @EnvironmentObject private var playback: NativePlayback
+    @Environment(\.flowColors) private var colors
+
+    var body: some View {
+        Button { playback.repeatAll.toggle() } label: {
+            Image(systemName: "repeat")
+                .foregroundColor(playback.repeatAll ? colors.primary : colors.subtle)
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Repeat queue")
+        .accessibilityValue(playback.repeatAll ? "On" : "Off")
+    }
+}
+
+private struct NativePlaybackNotice: View {
+    @EnvironmentObject private var playback: NativePlayback
+    @EnvironmentObject private var media: MediaStore
+
+    @ViewBuilder var body: some View {
+        if let issue = playback.issue {
+            Label(issue, systemImage: "exclamationmark.circle").font(.callout)
+            Button("Retry", action: playback.retry).buttonStyle(.bordered)
+        } else if playback.loading {
+            ProgressView("Loading media…")
+        }
+        if let error = media.issue {
+            Button { media.issue = nil } label: {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(.callout).multilineTextAlignment(.leading)
+            }
+        }
+    }
+}
+
+private struct NativeTransport: View {
+    @EnvironmentObject private var playback: NativePlayback
+    @Environment(\.flowColors) private var colors
+    @State private var scrubbing: Double?
+    @AppStorage("seekInterval") private var seekInterval = 10
+    let audio: Bool
+    var onNext: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if audio && playback.duration > 0 { timeline }
+            transport
+        }
+    }
 
     private var timeline: some View {
         VStack(spacing: 3) {
@@ -231,21 +268,120 @@ struct NativeNowPlaying: View {
             .accessibilityLabel("Back \(seekInterval) seconds").disabled(playback.duration <= 0)
             Spacer(minLength: 0)
             Button(action: playback.toggle) {
-                Image(systemName: playback.playing ? "pause.fill" : "play.fill")
+                Image(systemName: playback.completed ? "arrow.counterclockwise" : (playback.playing ? "pause.fill" : "play.fill"))
                     .font(.title2).foregroundColor(colors.onPrimary)
                     .frame(width: 56, height: 56).background(colors.primary, in: Circle())
             }
-            .accessibilityLabel(playback.playing ? "Pause" : "Play")
+            .accessibilityLabel(playback.completed ? "Replay" : (playback.playing ? "Pause" : "Play"))
             Spacer(minLength: 0)
             Button { playback.seek(to: playback.seconds + Double(seekInterval)) } label: {
                 Image(systemName: "goforward.\(seekInterval)").frame(width: 42, height: 46)
             }
             .accessibilityLabel("Forward \(seekInterval) seconds").disabled(playback.duration <= 0)
             Spacer(minLength: 0)
-            Button(action: playback.next) { Image(systemName: "forward.end.fill").frame(width: 42, height: 46) }
-                .accessibilityLabel("Next").disabled(!playback.canNext)
+            Button {
+                if playback.canNext { playback.next() }
+                else { onNext?() }
+            } label: {
+                Image(systemName: "forward.end.fill").frame(width: 42, height: 46)
+            }
+            .accessibilityLabel("Next").disabled(!playback.canNext && onNext == nil)
         }
         .font(.title3.bold())
         .buttonStyle(.plain)
+    }
+}
+
+/// Public artwork is optional. The native playback fixture is a synthetic
+/// association and must never trigger any requests for its placeholder ID.
+struct NativeArtwork: View {
+    @Environment(\.flowColors) private var colors
+    let videoID: String
+    let symbol: String
+    var compact = false
+
+    static let fixture: Bool = {
+        #if DEBUG && targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["FLOW_SMOKE_PHASE"] != nil
+        #else
+        return false
+        #endif
+    }()
+
+    var body: some View {
+        colors.surface
+            .overlay {
+                Image(systemName: symbol)
+                    .font(.system(size: compact ? 18 : 64, weight: .medium))
+                    .foregroundColor(colors.primary)
+            }
+            .overlay {
+                if !Self.fixture, YouTube.videoID(videoID) == videoID {
+                    let cover = Video(id: videoID, title: "", channel: "").thumbnail
+                    AsyncImage(url: cover) { phase in
+                        if case let .success(image) = phase {
+                            image.resizable().scaledToFill()
+                        }
+                    }
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
+    }
+}
+
+/// Shares the exact transport and AVPlayer instance used by Downloads & files.
+/// A linked source keeps Flow's title, channel and recommendation UI around it.
+struct LinkedPlaybackControls: View {
+    @EnvironmentObject private var playback: NativePlayback
+    @EnvironmentObject private var media: MediaStore
+    @Environment(\.flowColors) private var colors
+    @State private var formats = false
+    let asset: MediaAsset
+    let onNext: (() -> Void)?
+
+    private var item: MediaAsset { media.assets.first { $0.id == asset.id } ?? asset }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            NativePlaybackNotice()
+            NativeTransport(audio: asset.isAudio, onNext: onNext)
+                .padding(.horizontal, 8)
+            sourceRow
+        }
+        .sheet(isPresented: $formats) {
+            NativeFormatSheet(player: playback.player)
+        }
+    }
+
+    private var sourceRow: some View {
+        HStack(spacing: 0) {
+            Button { formats = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform.path.ecg")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.isOffline ? "Offline copy" : "Direct stream")
+                            .font(.subheadline.weight(.semibold))
+                        Text(item.subtitle).lineLimit(1).font(.caption).foregroundColor(colors.subtle)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+                .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Playback information")
+            .accessibilityValue(item.subtitle)
+            MediaDownloadButton(asset: item)
+                .frame(minWidth: 36, minHeight: 44)
+            RepeatButton()
+            OutputPicker().frame(width: 42, height: 44)
+            Button(action: playback.stop) {
+                Image(systemName: "stop.fill").frame(width: 42, height: 44)
+            }
+            .accessibilityLabel("Stop and close")
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 13).padding(.trailing, 3).padding(.vertical, 5)
+        .background(colors.surface, in: RoundedRectangle(cornerRadius: 15))
     }
 }

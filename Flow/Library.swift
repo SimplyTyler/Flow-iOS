@@ -20,6 +20,7 @@ final class Library: ObservableObject {
     @Published var data: CollectionState {
         didSet {
             save()
+            if data.queue != oldValue.queue { playback?.syncWatchQueue() }
             if data.personalize != oldValue.personalize || data.saved != oldValue.saved ||
                 data.following != oldValue.following || data.history != oldValue.history ||
                 data.favoriteArtists != oldValue.favoriteArtists ||
@@ -35,7 +36,7 @@ final class Library: ObservableObject {
     @Published private(set) var refreshing = false
     @Published private(set) var failed = Set<String>()
     @Published var current: Video?
-    var openCopy: ((Video) -> Bool)?
+    weak var playback: NativePlayback?
     @Published var issue: String?
     @Published var loadingLink = false
     @Published var surface: MusicSurface = .quick {
@@ -286,11 +287,53 @@ final class Library: ObservableObject {
         } else if current == nil || !isQueued(video) {
             upcoming = []
         }
-        relatedVideos = []
-        watchMetadata = nil
-        data.queue.removeAll { $0.id == video.id }
+        if let asset = preferredCopy(for: video.id), let playback {
+            playback.play(asset, watching: video, asMusic: asMusic)
+        } else {
+            playback?.stop()
+            selectVideo(video, asMusic: asMusic)
+        }
+    }
+
+    // The full watch screen and the minimized audio session share one selection.
+    // A local copy can be used even if the original watch page is unreachable.
+    func preferredCopy(for id: String) -> MediaAsset? {
+        let prefs = UserDefaults.standard
+        guard prefs.object(forKey: "preferCopies") as? Bool != false ||
+                prefs.object(forKey: "useEmbeddedPlayer") as? Bool == false else { return nil }
+        return MediaStore.shared.copyForVideo(id)
+    }
+
+    func playNative(_ asset: MediaAsset, for video: Video) {
+        guard asset.videoID == video.id, asset.playbackURL != nil else { return }
+        linkTask?.cancel()
+        loadingLink = false
+        playback?.play(asset, watching: video, asMusic: isMusicSelection)
+    }
+
+    func selectVideo(_ video: Video, asMusic: Bool) {
+        if let index = upcoming.firstIndex(where: { $0.id == video.id }) {
+            upcoming = Array(upcoming.dropFirst(index + 1))
+        }
+        if video.id != current?.id {
+            relatedVideos = []
+            watchMetadata = nil
+        }
         isMusicSelection = asMusic
-        current = openCopy?(video) == true ? nil : video
+        current = video
+        if isQueued(video) { data.queue.removeAll { $0.id == video.id } }
+    }
+
+    func nextNativePick(excluding played: Set<String>) -> (Video, MediaAsset)? {
+        let prefs = UserDefaults.standard
+        guard data.queue.isEmpty, prefs.bool(forKey: "playNext"),
+              prefs.object(forKey: "relatedEnabled") as? Bool != false else { return nil }
+        let hide = prefs.bool(forKey: "hideWatchedRelated")
+        let history = Set(data.history.map(\.id))
+        guard let pick = upNext.first(where: {
+            !played.contains($0.id) && (!hide || !history.contains($0.id)) && data.allowsRecommendation($0)
+        }), let asset = preferredCopy(for: pick.id) else { return nil }
+        return (pick, asset)
     }
 
     private func learnRelated() {
@@ -313,12 +356,22 @@ final class Library: ObservableObject {
         data.record(video, seconds: seconds, duration: duration)
     }
 
+    func cancelOpening() {
+        linkTask?.cancel()
+        linkTask = nil
+        loadingLink = false
+    }
+
     func openVideo(_ id: String, asMusic: Bool = false, isShort: Bool = false) {
         linkTask?.cancel()
         let known = data.saved + data.history + data.queue + feeds.values.flatMap { $0 }
         if var match = known.first(where: { $0.id == id }) {
             if isShort { match.isShort = true }
             play(match, asMusic: asMusic)
+            return
+        }
+        if let asset = preferredCopy(for: id) {
+            play(Video(id: id, title: asset.title, channel: "Personal copy", isShort: isShort), asMusic: asMusic)
             return
         }
         loadingLink = true
