@@ -93,7 +93,7 @@ enum WatchTests {
             "description": ["runs": [["text": "https://stale.example.com/old.mp4"]]],
             "owner": ["navigationEndpoint": endpoint("https://unrelated.example.com/other.mp3")]
         ])
-        precondition(rich.map(\.absoluteString) == [audio, video, hls])
+        precondition(rich.map(\.absoluteString) == [audio, video, hls], "Unexpected rich links \(String(describing: rich))")
 
         let legacy: [Object] = [
             ["text": "First track "], ["text": "Track 1", "navigationEndpoint": endpoint(redirect)],
@@ -104,11 +104,11 @@ enum WatchTests {
             ["text": "\nhttps://false.example.com/track.mp3", "navigationEndpoint": endpoint("https://example.com/notes.pdf")]
         ]
         let old = try parse(["description": ["runs": legacy]])
-        precondition(old.map(\.absoluteString) == [audio, video, hls])
+        precondition(old.map(\.absoluteString) == [audio, video, hls], "Unexpected old links \(String(describing: old))")
         let bareLink = command(NSRange(location: 0, length: 4), endpoint("youtube.com" + redirect))
         let malformed: Object = ["startIndex": 1, "length": Int.max, "onTap": ["innertubeCommand": endpoint(video)]]
         let bounded = try parse(["attributedDescription": ["content": "Song", "commandRuns": [malformed, bareLink]]])
-        precondition(bounded.map(\.absoluteString) == [audio])
+        precondition(bounded.map(\.absoluteString) == [audio], "Unexpected bounded links \(String(describing: bounded))")
 
         let unsafe: [String] = [
             "http://media.example.org/test.mp4", "file://files.example.org/test.mp3", "//media.example.org/clip.mp4",
@@ -123,7 +123,7 @@ enum WatchTests {
         ]
         let badRuns: [Object] = unsafe.map { ["text": "Clip\n", "navigationEndpoint": endpoint($0)] }
         let rejected = try parse(["description": ["runs": badRuns]])
-        precondition(rejected.isEmpty)
+        precondition(rejected.isEmpty, "Unexpected unsafe links \(rejected)")
         let many = (0..<10).map { "https://media.example.org/\($0).mp3" }.joined(separator: "\n")
         precondition(WatchMetadata.mediaLinks(in: many).count == 6)
     }

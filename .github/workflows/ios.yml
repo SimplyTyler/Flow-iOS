@@ -31,6 +31,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+      - name: Test public descriptions and creator links
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          mkdir -p build
+          xcrun swiftc -swift-version 5 Flow/Core/*.swift Flow/Player/WatchMetadata.swift Tests/WatchTests.swift -o build/WatchTests
+          build/WatchTests
       - name: Compile and test the pinned Flow Android Client
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
@@ -59,8 +66,6 @@ jobs:
           build/CatalogTests
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/MusicSearchTests.swift -o build/MusicSearchTests
           build/MusicSearchTests
-          xcrun swiftc -swift-version 5 Flow/Core/*.swift Flow/Player/WatchMetadata.swift Tests/WatchTests.swift -o build/WatchTests
-          build/WatchTests
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/ChartsTests.swift -o build/ChartsTests
           build/ChartsTests
           plutil -lint Configuration/Info.plist Flow/PrivacyInfo.xcprivacy

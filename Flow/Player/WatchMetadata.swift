@@ -100,9 +100,16 @@ private enum DescriptionLinks {
         let visible = sample as NSString
         var anchors = [NSRange]()
         var targets = [(offset: Int, raw: String)]()
+        // Public anchor offsets count UTF-16 units. Never accept a boundary
+        // inside a surrogate pair, even for NSString-backed JSON strings.
+        func isBoundary(_ offset: Int) -> Bool {
+            offset == visible.length || !(0xDC00...0xDFFF).contains(visible.character(at: offset))
+        }
         func addAnchor(_ range: NSRange, _ command: WatchObject) {
             guard range.location >= 0, range.length > 0, range.location <= visible.length,
-                  range.length <= visible.length - range.location, Range(range, in: sample) != nil,
+                  range.length <= visible.length - range.location,
+                  isBoundary(range.location), isBoundary(range.location + range.length),
+                  Range(range, in: sample) != nil,
                   !visible.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).isEmpty,
                   !anchors.contains(where: { NSIntersectionRange(range, $0).length > 0 }) else { return }
             // A printed URL may be truncated or point somewhere different.
@@ -129,11 +136,17 @@ private enum DescriptionLinks {
                 addAnchor(range, command)
             }
         }
-        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        // Match explicit HTTPS tokens in the original string. Natural-language
+        // link detection may combine adjacent lines or include the clickable label.
+        let pattern = #"(?i)(?:^|[\s(<\[{"])(https://[^\s<>"\u0000-\u001f]+)"#
+        let detector = try? NSRegularExpression(pattern: pattern)
         let span = NSRange(location: 0, length: visible.length)
         for match in detector?.matches(in: sample, range: span) ?? [] {
-            guard !anchors.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
-            targets.append((match.range.location, visible.substring(with: match.range)))
+            let range = match.range(at: 1)
+            guard !anchors.contains(where: { NSIntersectionRange($0, range).length > 0 }) else { continue }
+            let raw = visible.substring(with: range)
+            let trailing = CharacterSet(charactersIn: ".,;!)]}")
+            targets.append((range.location, raw.contains("?") ? raw : raw.trimmingCharacters(in: trailing)))
         }
         var links = [URL]()
         for item in targets.sorted(by: { $0.offset < $1.offset }) {
