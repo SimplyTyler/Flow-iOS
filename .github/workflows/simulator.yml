@@ -13,6 +13,14 @@ on:
       - '.github/workflows/simulator.yml'
   workflow_dispatch:
     inputs:
+      use_intel:
+        description: Use the Intel Mac pool when the Apple silicon pool is busy
+        type: boolean
+        default: false
+      check_publishers:
+        description: Test each open publisher edition in AVPlayer
+        type: boolean
+        default: false
       check_player:
         description: Check playback of the YouTube IFrame API developer example once
         type: boolean
@@ -23,7 +31,7 @@ permissions:
 
 jobs:
   launch:
-    runs-on: macos-15
+    runs-on: ${{ (inputs.use_intel || contains(github.event.head_commit.message, '[intel-sim]')) && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 23
     steps:
       - uses: actions/checkout@v6
@@ -66,7 +74,7 @@ jobs:
           xcrun simctl terminate "$DEVICE" "$app"
       - name: Check native playback, download and offline relaunch
         env:
-          PUBLISHER_TEST: ${{ contains(github.event.head_commit.message, '[publisher-test]') }}
+          PUBLISHER_TEST: ${{ inputs.check_publishers || contains(github.event.head_commit.message, '[publisher-test]') }}
         run: |
           set -euo pipefail
           app=io.github.simplytyler.flow
