@@ -65,6 +65,8 @@ jobs:
           xcrun simctl io "$DEVICE" screenshot home-light.png
           xcrun simctl terminate "$DEVICE" "$app"
       - name: Check native playback, download and offline relaunch
+        env:
+          PUBLISHER_TEST: ${{ contains(github.event.head_commit.message, '[publisher-test]') }}
         run: |
           set -euo pipefail
           app=io.github.simplytyler.flow
@@ -72,7 +74,9 @@ jobs:
           mkdir -p "$documents"
           cp Tests/Media/fixture.wav "$documents/fixture.wav"
           xcrun simctl ui "$DEVICE" appearance dark
-          for phase in tap download offline background video-background stream saved mixed; do
+          phases=(tap download offline background video-background stream saved mixed)
+          if [[ "$PUBLISHER_TEST" == true ]]; then phases+=(publisher-song publisher-film); fi
+          for phase in "${phases[@]}"; do
             report="$documents/smoke-$phase.txt"
             pid="$(SIMCTL_CHILD_FLOW_SMOKE_PHASE="$phase" SIMCTL_CHILD_FLOW_SMOKE_REVISION="$GITHUB_SHA" \
               xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"
@@ -102,7 +106,7 @@ jobs:
             done
             if [[ "$phase" == offline ]]; then
               xcrun simctl io "$DEVICE" screenshot native-player.png
-            elif [[ "$phase" == saved || "$phase" == stream ]]; then
+            elif [[ "$phase" == saved || "$phase" == stream || "$phase" == publisher-song ]]; then
               xcrun simctl io "$DEVICE" screenshot "native-$phase.png"
             fi
             xcrun simctl terminate "$DEVICE" "$app"

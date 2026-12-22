@@ -266,11 +266,19 @@ struct WatchScreen: View {
     private var feed: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 17) {
+                if linked == nil, let links = info?.mediaLinks, !links.isEmpty {
+                    DescriptionMedia(video: video, links: links, inline: true)
+                        .disabled(!activeSelection)
+                }
                 notices
                 WatchHeader(video: video, info: info, details: $detailsOpen, minimizes: linked != nil)
                 if let linked {
                     LinkedPlaybackControls(formats: $formatsOpen, asset: linked, onNext: advance).id(linked.id)
-                    if playback.issue != nil, useEmbeddedPlayer, !NativeArtwork.fixture {
+                    if let credit = PublisherMedia.credit(for: linked) {
+                        PublisherCredit(source: credit)
+                    }
+                    if (playback.issue != nil || PublisherMedia.credit(for: linked) != nil),
+                       useEmbeddedPlayer, !NativeArtwork.fixture {
                         Button {
                             guard activeSelection, playback.presented, playback.current?.id == linked.id else { return }
                             error = nil
@@ -342,6 +350,13 @@ struct WatchScreen: View {
         }
         .task(id: video.id) {
             guard !NativeArtwork.fixture else { return }
+            // Give native preparation priority over secondary watch-page requests.
+            for _ in 0..<12 {
+                guard NativePolicy.delayMetadata(loading: playback.loading,
+                    playerID: playback.current?.videoID, requestedID: video.id) else { break }
+                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+            }
+            guard !Task.isCancelled, library.current?.id == video.id else { return }
             await library.loadRelated(video.id)
         }
         // An attached file can have different edits or a different time base.

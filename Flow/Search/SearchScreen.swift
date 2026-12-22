@@ -360,6 +360,7 @@ struct SearchScreen: View {
 }
 
 struct SearchCard: View {
+    @EnvironmentObject private var library: Library
     let video: Video
     let detail: YouTubeResults.Detail?
     let music: Bool
@@ -377,6 +378,11 @@ struct SearchCard: View {
                             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                                 .lineLimit(3).multilineTextAlignment(.leading)
                             Text(video.channel).lineLimit(1)
+                            if let source = library.preferredCopy(for: video.id) {
+                                Label(source.isOffline ? "Offline" : "Native stream",
+                                      systemImage: source.isOffline ? "checkmark.circle.fill" : "play.circle.fill")
+                                    .foregroundColor(.accentColor).lineLimit(1)
+                            }
                             if !stats.isEmpty { Text(stats).lineLimit(1).minimumScaleFactor(0.82) }
                         }
                         .font(.caption).foregroundStyle(.secondary)

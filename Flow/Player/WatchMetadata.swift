@@ -47,6 +47,104 @@ private func watchJSON(_ data: Data) throws -> WatchObject {
     return root
 }
 
+/// Mirrors the public rich-text links in Flow's CommentsParsing.kt. Only read
+/// the displayed description. A link is a candidate, never permission to play,
+/// contact its host or save a copy.
+private enum DescriptionLinks {
+    private static let redirectHosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]
+
+    private static func candidate(_ raw: String, allowRedirect: Bool = true) -> URL? {
+        guard raw.utf8.count <= 4096, !raw.contains("\\"),
+              raw.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else { return nil }
+        let address: String
+        if allowRedirect && raw.hasPrefix("/redirect?") { address = "https://www.youtube.com" + raw }
+        else if allowRedirect, redirectHosts.contains(where: { raw.hasPrefix($0 + "/redirect?") }) {
+            address = "https://" + raw
+        } else if allowRedirect, redirectHosts.contains(where: { raw.hasPrefix("//" + $0 + "/redirect?") }) {
+            address = "https:" + raw
+        }
+        else { address = raw }
+        guard address.lowercased().hasPrefix("https://"),
+              let parts = URLComponents(string: address), let host = parts.host?.lowercased(),
+              parts.user == nil, parts.password == nil, parts.fragment == nil else { return nil }
+        let authority = address.dropFirst(8).prefix { !"/?#".contains($0) }.lowercased()
+        guard authority == host || authority == host + ":443" else { return nil }
+
+        // Decode only a single explicit YouTube outbound link. Preserve query
+        // parameters belonging to the destination and ignore the wrapper fields.
+        if allowRedirect, redirectHosts.contains(host), parts.percentEncodedPath == "/redirect" {
+            let targets = (parts.queryItems ?? []).filter { $0.name == "q" }
+            guard targets.count == 1, let target = targets.first?.value else { return nil }
+            return candidate(target, allowRedirect: false)
+        }
+
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, host.utf8.count <= 253, let suffix = labels.last,
+              suffix.count >= 2, suffix.allSatisfy({ $0.isASCII && $0.isLetter }),
+              !["localhost", "local", "internal", "lan", "onion", "arpa"].contains(String(suffix)),
+              labels.allSatisfy({ label in
+                  (1...63).contains(label.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
+                    && !label.hasPrefix("xn--")
+                    && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+              }),
+              !["youtube.com.", "youtube-nocookie.com.", "youtu.be.", "googlevideo.com.", "ytimg.com."].contains(where: {
+                  host.hasPrefix($0) || host.contains("." + $0)
+              }),
+              let url = try? MediaAsset.link(address),
+              (try? MediaAsset(source: url, title: "", videoID: nil)) != nil else { return nil }
+        return url
+    }
+
+    static func read(_ text: String, attributed: WatchObject = [:], legacy: WatchObject = [:]) -> [URL] {
+        let sample = String(text.prefix(12_000))
+        let visible = sample as NSString
+        var anchors = [NSRange]()
+        var targets = [(offset: Int, raw: String)]()
+        func addAnchor(_ range: NSRange, _ command: WatchObject) {
+            guard range.location >= 0, range.length > 0, range.location <= visible.length,
+                  range.length <= visible.length - range.location, Range(range, in: sample) != nil,
+                  !visible.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters)).isEmpty,
+                  !anchors.contains(where: { NSIntersectionRange(range, $0).length > 0 }) else { return }
+            // A printed URL may be truncated or point somewhere different.
+            // Do not also treat the clickable label as a second destination.
+            anchors.append(range)
+            if let raw = command.object("urlEndpoint")["url"] as? String
+                ?? command.object("commandMetadata", "webCommandMetadata")["url"] as? String {
+                targets.append((range.location, raw))
+            }
+        }
+        for run in attributed.array("commandRuns").prefix(256) {
+            guard let start = run["startIndex"] as? Int, let length = run["length"] as? Int,
+                  start >= 0, start < visible.length, length > 0, length <= visible.length - start else { continue }
+            addAnchor(NSRange(location: start, length: length), run.object("onTap", "innertubeCommand"))
+        }
+        var offset = 0
+        for run in legacy.array("runs").prefix(256) {
+            guard let label = run["text"] as? String else { continue }
+            let range = NSRange(location: offset, length: label.utf16.count)
+            offset += range.length
+            guard offset <= visible.length else { break }
+            if let command = run["navigationEndpoint"] as? WatchObject,
+               visible.substring(with: range) == label {
+                addAnchor(range, command)
+            }
+        }
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let span = NSRange(location: 0, length: visible.length)
+        for match in detector?.matches(in: sample, range: span) ?? [] {
+            guard !anchors.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
+            targets.append((match.range.location, visible.substring(with: match.range)))
+        }
+        var links = [URL]()
+        for item in targets.sorted(by: { $0.offset < $1.offset }) {
+            guard let url = candidate(item.raw), !links.contains(url) else { continue }
+            links.append(url)
+            if links.count == 6 { break }
+        }
+        return links
+    }
+}
+
 struct WatchMetadata: Sendable {
     let videoID: String
     var views: String?
@@ -63,22 +161,8 @@ struct WatchMetadata: Sendable {
     var commentsOff = false
     var related = [Video]()
 
-    // Visible description text only. Discovering a link never contacts its host
-    // and does not imply the uploader grants permission to download it.
     static func mediaLinks(in text: String) -> [URL] {
-        let sample = String(text.prefix(12_000))
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
-        let matches = detector.matches(in: sample, range: NSRange(sample.startIndex..., in: sample))
-        var links = [URL]()
-        for match in matches {
-            guard let url = match.url, let host = url.host, host.contains("."), !host.hasSuffix(".local"),
-                  !host.allSatisfy({ $0.isNumber || $0 == "." }),
-                  url.fragment == nil, !links.contains(url),
-                  (try? MediaAsset(source: url, title: "", videoID: nil)) != nil else { continue }
-            links.append(url)
-            if links.count == 6 { break }
-        }
-        return links
+        DescriptionLinks.read(text)
     }
 
     static func load(_ id: String) async throws -> WatchMetadata {
@@ -114,8 +198,13 @@ struct WatchMetadata: Sendable {
                 }
                 result.subscribers = owner.label("subscriberCountText")
                 result.avatar = owner.object("thumbnail").array("thumbnails").last?.imageURL("url")
-                result.description = info.label("attributedDescription") ?? info.label("description")
-                if let text = result.description { result.mediaLinks = mediaLinks(in: text) }
+                if let text = info.label("attributedDescription") {
+                    result.description = text
+                    result.mediaLinks = DescriptionLinks.read(text, attributed: info.object("attributedDescription"))
+                } else if let text = info.label("description") {
+                    result.description = text
+                    result.mediaLinks = DescriptionLinks.read(text, legacy: info.object("description"))
+                }
             }
             let section = item.object("itemSectionRenderer")
             if section.label("sectionIdentifier") == "comment-item-section" {

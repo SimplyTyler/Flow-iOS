@@ -226,6 +226,7 @@ struct PreferenceDetails: View {
 
 private struct PlayerPreferences: View {
     @AppStorage("nativeBackground") private var background = true
+    @AppStorage("publisherStreams") private var publisherStreams = true
     @AppStorage("preferCopies") private var preferCopies = true
     @AppStorage("useEmbeddedPlayer") private var useEmbeddedPlayer = true
     @AppStorage("resumeRewind") private var rewind = 0
@@ -249,7 +250,10 @@ private struct PlayerPreferences: View {
             if useEmbeddedPlayer {
                 Toggle("Prefer my media copies", isOn: $preferCopies)
             }
+            Toggle("Use publisher streams", isOn: $publisherStreams)
+                .disabled(useEmbeddedPlayer && !preferCopies)
         } header: { Text("YouTube videos, music and Shorts") } footer: {
+            Text("When available, Flow plays an independently published copy from Blender or Incompetech for an exact video ID. Check Downloads & files for the list.")
             if useEmbeddedPlayer {
                 Text("Turn on “Prefer my media copies” to play attached files and direct links in Flow’s native player first.")
             } else {

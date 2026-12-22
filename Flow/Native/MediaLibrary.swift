@@ -3,9 +3,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension MediaStore {
-    func copyForVideo(_ id: String) -> MediaAsset? {
+    func copyForVideo(_ id: String, includePublisher: Bool = true) -> MediaAsset? {
         let copies = assets.filter { $0.videoID == id }
-        return copies.first(where: { $0.isOffline }) ?? copies.first { $0.playbackURL != nil }
+        if let offline = copies.first(where: { $0.isOffline }) { return offline }
+        if let personal = copies.first(where: {
+            $0.playbackURL != nil && PublisherMedia.credit(for: $0) == nil
+        }) { return personal }
+        return includePublisher ? copies.first { $0.playbackURL != nil } : nil
     }
 
     // Finish the old watch session only after the new association is durable.
@@ -89,6 +93,13 @@ struct MediaLibraryScreen: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
 
+            if filter == 0 && query.isEmpty {
+                NavigationLink {
+                    PublisherList()
+                } label: {
+                    Label("Publisher streams", systemImage: "play.square.stack")
+                }
+            }
             if let issue = media.issue {
                 Section {
                     Label(issue, systemImage: "exclamationmark.circle")

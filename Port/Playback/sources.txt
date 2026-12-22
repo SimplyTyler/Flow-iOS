@@ -6,3 +6,9 @@ app/src/main/java/io/github/aedev/flow/player/PlaylistQueueOrder.kt
 app/src/main/java/io/github/aedev/flow/player/ResumeRewindPolicy.kt
 app/src/main/java/io/github/aedev/flow/ui/screens/player/PlaybackSpeedPolicy.kt
 app/src/main/java/io/github/aedev/flow/player/stream/VideoCodecUtils.kt
+app/src/main/java/io/github/aedev/flow/player/PlaybackStartupPolicy.kt
+app/src/main/java/io/github/aedev/flow/player/ServicePlaybackLoadPolicy.kt
+app/src/main/java/io/github/aedev/flow/player/MusicPlaybackRecoveryPlanner.kt
+app/src/main/java/io/github/aedev/flow/player/quality/LiveQualitySelection.kt
+app/src/main/java/io/github/aedev/flow/player/live/LiveEdgePolicy.kt
+app/src/main/java/io/github/aedev/flow/player/factory/BandwidthSeeds.kt

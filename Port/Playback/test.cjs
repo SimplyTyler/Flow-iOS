@@ -54,4 +54,67 @@ module.exports = function (flowPlayback) {
       assert.equal(invoke('background', { enabled, active }), enabled && active)
     }
   }
+
+  const startup = (loading, playerID) => invoke('startup', { loading, playerID, requestedID: 'A' })
+  assert.equal(startup(true, 'A'), true)
+  assert.equal(startup(true, 'B'), false)
+  assert.equal(startup(false, 'A'), false)
+  assert.equal(startup(true, undefined), false)
+
+  const load = (playerID, globalID, prepared) => invoke('load', { requestedID: 'A', playerID, globalID, prepared })
+  assert.equal(load('A', 'A', false), 'COMMIT')
+  assert.equal(load('A', 'A', true), 'SKIP_ALREADY_PREPARED')
+  assert.equal(load('B', 'A', false), 'SKIP_STALE_REQUEST')
+  assert.equal(load('A', 'B', true), 'SKIP_STALE_REQUEST')
+  assert.equal(load('A', null, true), 'SKIP_STALE_REQUEST')
+
+  const liveQuality = overrides => invoke('liveQuality', {
+    videoID: 'A', pickID: 'A', pickHeight: 144, height: 720, portrait: false, ...overrides
+  })
+  const unlimited = 2147483647
+  assert.deepEqual(liveQuality({}), { height: 144, width: unlimited, maxHeight: 144 })
+  assert.deepEqual(liveQuality({ videoID: 'B', portrait: true }),
+    { height: 720, width: 720, maxHeight: unlimited })
+  const offered = [360, 720, 480]
+  assert.equal(liveQuality({ offered, pickHeight: 500 }).height, 480)
+  assert.equal(liveQuality({ offered }).height, 360)
+  assert.equal(liveQuality({ offered: [] }).height, 144)
+  assert.equal(liveQuality({ pickID: undefined, pickHeight: undefined }).height, 720)
+  assert.deepEqual(liveQuality({ offered, pickHeight: 0 }), { height: 0, width: 0, maxHeight: 0 })
+
+  const liveEdge = (position, duration = 100) => invoke('liveEdge', { position, duration })
+  assert.deepEqual(liveEdge(80), { atEdge: true, behind: 20 })
+  assert.deepEqual(liveEdge(79.999), { atEdge: false, behind: 20.001 })
+  assert.deepEqual(liveEdge(100.001), { atEdge: true, behind: 0 })
+  assert.deepEqual(liveEdge(0, 0), { atEdge: true, behind: 0 })
+
+  const failure = overrides => invoke('musicFailure', {
+    ids: ['current', 'next'], errorIndex: 1, current: 0, position: 5.125, failures: [true], ...overrides
+  })
+  assert.deepEqual(failure({}), { index: 1, mediaID: 'next', position: 0, skip: true })
+  assert.deepEqual(failure({ errorIndex: -1 }), { index: 0, mediaID: 'current', position: 5.125, skip: true })
+  assert.equal(failure({ ids: [] }), null)
+  assert.equal(failure({ current: 2, errorIndex: 3 }), null)
+  assert.equal(failure({ errorIndex: 0, position: -1 }).position, 0)
+  assert.equal(failure({ failures: [true, true] }).skip, false)
+  const ids = ['a', 'b', 'c', 'd', 'e']
+  assert.equal(failure({ ids, failures: [false, true, false] }).skip, true)
+  assert.equal(failure({ ids, failures: [false, true, false, false] }).skip, false)
+  assert.equal(failure({}).skip, true) // New session, no inherited failure counter.
+
+  const now = 1770000000.125
+  const bandwidth = overrides => invoke('bandwidth', { network: 2, now, seeds: '', ...overrides })
+  const saved = bandwidth({ bps: 2500000 })
+  assert.deepEqual(saved, { bps: 2500000, seeds: '2:2500000:1770000000125' })
+  const { seeds } = saved
+  assert.equal(bandwidth({ seeds, now: now + 3600 }).bps, 2500000)
+  assert.equal(bandwidth({ seeds, now: now + 3600.001 }).bps, 0)
+  assert.equal(bandwidth({ seeds, now: now - 0.001 }).bps, 0)
+  assert.deepEqual(bandwidth({ seeds, bps: 99999 }), saved)
+  assert.deepEqual(bandwidth({ network: 0, bps: 500000 }), { seeds: '', bps: 0 })
+  assert.equal(bandwidth({ seeds, network: 3 }).bps, 0)
+  const second = bandwidth({ seeds, network: 3, bps: 100000 })
+  assert.equal(second.bps, 100000)
+  assert.equal(bandwidth({ seeds: second.seeds }).bps, saved.bps)
+  assert.deepEqual(bandwidth({ seeds: 'corrupt' }), { seeds: '', bps: 0 })
 }

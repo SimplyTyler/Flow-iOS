@@ -6,6 +6,22 @@ import FoundationNetworking
 @main
 enum MediaTests {
     static func main() throws {
+        let catalog = PublisherMedia.all
+        precondition(catalog.count == 10 && Set(catalog.map(\.id)).count == catalog.count)
+        precondition(catalog.filter { $0.asset.isAudio }.count == 7)
+        precondition(Set(catalog.compactMap { $0.asset.remoteURL }).count == catalog.count)
+        for entry in catalog {
+            precondition(entry.asset.videoID == entry.id && entry.video.id == entry.id)
+            precondition(entry.page.scheme == "https" && entry.licenseURL.scheme == "https")
+            precondition(entry.asset.remoteURL?.scheme == "https")
+            precondition(entry.asset.remoteURL?.host == (entry.asset.isAudio ? "incompetech.com" : "video.blender.org"))
+            precondition(PublisherMedia.match(entry.id)?.asset.id == entry.asset.id)
+            precondition(PublisherMedia.credit(for: entry.asset)?.id == entry.id)
+        }
+        precondition(PublisherMedia.match("ye7vzlltp-4") == nil)
+        precondition(PublisherMedia.match("Big Buck Bunny") == nil)
+        precondition(PublisherMedia.match("2eZVbrO6Z1M")?.asset.remoteURL?.lastPathComponent == "Monkeys Spinning Monkeys.mp3")
+        precondition(PublisherMedia.match("YE7VzlLtp-4")?.asset.fileExtension == "mp4")
         let url = try MediaAsset.link("  https://example.com/album/Track%201.MP3?token=abc\n")
         let track = try MediaAsset(source: url, title: "", videoID: "abc-123_456")
         precondition(track.title == "Track 1" && track.isAudio)

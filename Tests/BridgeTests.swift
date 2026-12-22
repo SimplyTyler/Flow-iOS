@@ -80,6 +80,7 @@ enum BridgeTests {
         let shuffle = Playback(action: "shuffle", count: 4, current: 2)
         let queue = try JSONDecoder().decode([Int].self, from: runtime.invoke("flowPlayback", input: shuffle)!)
         precondition(queue.first == 2 && queue.sorted() == [0, 1, 2, 3])
+        try playbackPolicies(runtime)
         let live = runtime.invoke("flowSearch", input: ["action": "params", "content": "LIVE"])!
         let token = try JSONDecoder().decode(String.self, from: live)
         precondition(token == "EgQQAUAB")
@@ -103,5 +104,41 @@ enum BridgeTests {
         let result = try JSONSerialization.jsonObject(with: branded) as? [String: Any]
         precondition(result?["title"] as? String == "Test")
         print("Android Kotlin modules loaded in JavaScriptCore")
+    }
+
+    private static func playbackPolicies(_ runtime: AndroidFlow) throws {
+        // Exercise JSONEncoder's omitted optionals and Kotlin Long conversion in JavaScriptCore.
+        struct Selection: Encodable {
+            let action: String
+            let requestedID = "a", playerID = "a", globalID = "b"
+            let loading = true, prepared = true
+        }
+        let delay = runtime.invoke("flowPlayback", input: Selection(action: "startup"))!
+        let stale = runtime.invoke("flowPlayback", input: Selection(action: "load"))!
+        let shouldDelay = try JSONDecoder().decode(Bool.self, from: delay)
+        let decision = try JSONDecoder().decode(String.self, from: stale)
+        precondition(shouldDelay && decision == "SKIP_STALE_REQUEST")
+
+        struct Request: Encodable {
+            let action: String
+            let videoID = "a", height = 800, portrait = true, offered = [360, 720, 1080]
+            let position = 7.25, duration = 30.0
+            let ids = ["a", "b"], current = 0, errorIndex = 1, failures = [true, true]
+            let now = 1_770_000_000.125, network = 2, seeds = ""
+            var bps: Double?
+        }
+        func response(_ action: String, bps: Double? = nil) throws -> [String: Any] {
+            let bytes = runtime.invoke("flowPlayback", input: Request(action: action, bps: bps))!
+            return try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+        }
+        let size = try response("liveQuality")
+        precondition(size["height"] as? Int == 720 && size["width"] as? Int == 720)
+        let edge = try response("liveEdge")
+        precondition(edge["atEdge"] as? Bool == false && edge["behind"] as? Double == 22.75)
+        let failure = try response("musicFailure")
+        precondition(failure["mediaID"] as? String == "b" && failure["skip"] as? Bool == false)
+        precondition(failure["index"] as? Int == 1 && failure["position"] as? Double == 0)
+        let seed = try response("bandwidth", bps: 2_500_000)
+        precondition(seed["seeds"] as? String == "2:2500000:1770000000125" && seed["bps"] as? Double == 2_500_000)
     }
 }

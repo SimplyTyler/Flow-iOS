@@ -184,7 +184,10 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate, 
     }
 
     func download(_ asset: MediaAsset) {
-        guard var item = assets.first(where: { $0.id == asset.id }), item.canDownload,
+        // A bundled match stays out of the personal library until the viewer saves it.
+        let publisher = PublisherMedia.credit(for: asset)?.asset
+        guard var item = assets.first(where: { $0.id == asset.id }) ?? (publisher == asset ? publisher : nil),
+              item.canDownload,
               item.transferID == nil, let url = item.remoteURL else { return }
         do {
             try Self.checkCapacity(remaining: 0)

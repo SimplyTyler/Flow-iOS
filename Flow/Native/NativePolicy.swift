@@ -22,6 +22,23 @@ enum NativePolicy {
         var fps: Int?
         var height: Int?
         var codec: String?
+        var loading: Bool?
+        var requestedID: String?
+        var playerID: String?
+        var globalID: String?
+        var prepared: Bool?
+        var videoID: String?
+        var pickID: String?
+        var pickHeight: Int?
+        var offered: [Int]?
+        var portrait: Bool?
+        var errorIndex: Int?
+        var ids: [String]?
+        var failures: [Bool]?
+        var seeds: String?
+        var network: Int?
+        var bps: Double?
+        var now: Double?
     }
 
     private static func result<T: Decodable>(_ request: Request, as type: T.Type) -> T? {
@@ -32,6 +49,59 @@ enum NativePolicy {
     // Indefinite AVFoundation times must never enter the JSON encoder.
     private static func time(_ value: Double) -> Double {
         value.isFinite ? max(0, value) : 0
+    }
+
+    static func delayMetadata(loading: Bool, playerID: String?, requestedID: String) -> Bool {
+        let request = Request(action: "startup", loading: loading, requestedID: requestedID, playerID: playerID)
+        return result(request, as: Bool.self) ?? false
+    }
+
+    static func acceptLoad(requested: UUID, player: UUID?, selected: UUID?, prepared: Bool) -> Bool {
+        let request = Request(action: "load", requestedID: requested.uuidString, playerID: player?.uuidString,
+                              globalID: selected?.uuidString, prepared: prepared)
+        if let decision = result(request, as: String.self) { return decision == "COMMIT" }
+        return player == requested && selected == requested && !prepared
+    }
+
+    static func liveEdge(position: Double, duration: Double) -> (atEdge: Bool, behind: Double) {
+        struct Edge: Decodable { let atEdge: Bool; let behind: Double }
+        let request = Request(action: "liveEdge", position: time(position), duration: time(duration))
+        guard let edge = result(request, as: Edge.self) else {
+            let delay = max(0, time(duration) - time(position))
+            return (delay <= 20, delay)
+        }
+        return (edge.atEdge, edge.behind)
+    }
+
+    static func liveQuality(videoID: String, pickID: String?, pickHeight: Int?, height: Int,
+                            offered: [Int], portrait: Bool) -> (height: Int, width: Int, maxHeight: Int) {
+        struct Size: Decodable { let height: Int; let width: Int; let maxHeight: Int }
+        let request = Request(action: "liveQuality", height: height, videoID: videoID, pickID: pickID,
+                              pickHeight: pickHeight, offered: offered, portrait: portrait)
+        guard let size = result(request, as: Size.self) else { return (0, 0, 0) }
+        return (size.height, size.width, size.maxHeight)
+    }
+
+    static func canSkipFailedSong(index: Int, position: Double, ids: [String], failures: [Bool]) -> Bool {
+        struct Decision: Decodable { let index: Int; let mediaID: String; let skip: Bool }
+        let request = Request(action: "musicFailure", position: time(position), current: index,
+                              errorIndex: index, ids: ids, failures: failures)
+        guard ids.indices.contains(index), let decision = result(request, as: Decision.self),
+              decision.index == index, decision.mediaID == ids[index] else { return false }
+        return decision.skip
+    }
+
+    static func bandwidth(network: Int, sample: Double? = nil) -> Double {
+        struct Estimate: Decodable { let seeds: String; let bps: Double }
+        guard network > 0 else { return 0 }
+        let prefs = UserDefaults.standard
+        let key = "nativeBandwidthSeeds"
+        let saved = prefs.string(forKey: key) ?? ""
+        let request = Request(action: "bandwidth", seeds: saved, network: network,
+                              bps: sample.map { time($0) }, now: Date().timeIntervalSince1970)
+        guard let estimate = result(request, as: Estimate.self) else { return 0 }
+        if estimate.seeds != saved { prefs.set(estimate.seeds, forKey: key) }
+        return estimate.bps
     }
 
     static func start(position: Double, duration: Double, audio: Bool) -> Double {

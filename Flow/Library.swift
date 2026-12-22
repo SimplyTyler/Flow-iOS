@@ -301,7 +301,19 @@ final class Library: ObservableObject {
         let prefs = UserDefaults.standard
         guard prefs.object(forKey: "preferCopies") as? Bool != false ||
                 prefs.object(forKey: "useEmbeddedPlayer") as? Bool == false else { return nil }
-        return MediaStore.shared.copyForVideo(id)
+        let publisherEnabled = prefs.object(forKey: "publisherStreams") as? Bool != false
+        if let attached = MediaStore.shared.copyForVideo(id, includePublisher: publisherEnabled) {
+            return attached
+        }
+        return publisherEnabled ? PublisherMedia.match(id)?.asset : nil
+    }
+
+    func playPublisher(_ source: PublisherMedia) {
+        upcoming = []
+        let copy = MediaStore.shared.assets.first {
+            $0.remoteURL == source.asset.remoteURL && $0.videoID == source.id
+        }
+        playback?.play(copy ?? source.asset, watching: source.video, asMusic: source.asset.isAudio)
     }
 
     /// Explicit fallback from a failed attached source. Keep queue and music
@@ -382,7 +394,9 @@ final class Library: ObservableObject {
             return
         }
         if let asset = preferredCopy(for: id) {
-            play(Video(id: id, title: asset.title, channel: "Personal copy", isShort: isShort), asMusic: asMusic)
+            let credit = PublisherMedia.credit(for: asset)
+            play(Video(id: id, title: asset.title, channel: credit?.author ?? "Personal copy", isShort: isShort),
+                 asMusic: asMusic || credit?.asset.isAudio == true)
             return
         }
         loadingLink = true

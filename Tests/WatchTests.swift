@@ -28,6 +28,7 @@ enum WatchTests {
             http://example.com/file.mp3 https://127.0.0.1/test.mp4
             """)
         precondition(links.map(\.lastPathComponent) == ["master.m3u8", "audio.m4a"])
+        try testDescriptionMedia()
         let payload: Object = [
             "key": "one", "author": ["displayName": "Example", "avatarThumbnailUrl": "https://yt3.ggpht.com/avatar"],
             "properties": ["commentId": "ID", "content": ["content": "An example"]]
@@ -58,5 +59,72 @@ enum WatchTests {
             }
         }
         print("Watch metadata and comment tests passed.")
+    }
+
+    private static func testDescriptionMedia() throws {
+        func parse(_ secondary: Object) throws -> [URL] {
+            let entries: [Object] = [["videoSecondaryInfoRenderer": secondary]]
+            let root: Object = ["contents": ["twoColumnWatchNextResults": ["results": ["results": ["contents": entries]]]]]
+            let data = try JSONSerialization.data(withJSONObject: root)
+            return try WatchMetadata.parse(data, id: "M7lc1UVf-VE").mediaLinks
+        }
+        func endpoint(_ url: String) -> Object {
+            ["urlEndpoint": ["url": url]]
+        }
+        func command(_ range: NSRange, _ target: Object) -> Object {
+            ["startIndex": range.location, "length": range.length, "onTap": ["innertubeCommand": target]]
+        }
+        let audio = "https://media.example.com/full.m4a?track=1&part=2"
+        let redirect = "/redirect?event=video_description&q=https%3A%2F%2Fmedia.example.com%2Ffull.m4a%3Ftrack%3D1%26part%3D2"
+        let video = "https://video.example.org/clip.mp4"
+        let hls = "https://media.example.com/master.m3u8"
+        let label = "https://media.example.com/ful…"
+        let content = "🎵 \(label)\nWatch here\n\(hls)\nMore"
+        let visible = content as NSString
+        let attributed: [Object] = [
+            command(visible.range(of: "Watch here"), endpoint(video)),
+            command(visible.range(of: label), endpoint("https://www.youtube.com" + redirect)),
+            command(visible.range(of: "More"), endpoint(audio)),
+            command(NSRange(location: visible.length + 1, length: 1), endpoint("https://hidden.example.com/hidden.mp4")),
+            command(NSRange(location: 0, length: 1), endpoint("https://hidden.example.com/split-emoji.mp3"))
+        ]
+        let rich = try parse([
+            "attributedDescription": ["content": content, "commandRuns": attributed],
+            "description": ["runs": [["text": "https://stale.example.com/old.mp4"]]],
+            "owner": ["navigationEndpoint": endpoint("https://unrelated.example.com/other.mp3")]
+        ])
+        precondition(rich.map(\.absoluteString) == [audio, video, hls])
+
+        let legacy: [Object] = [
+            ["text": "First track "], ["text": "Track 1", "navigationEndpoint": endpoint(redirect)],
+            ["text": "\nClip", "navigationEndpoint": ["commandMetadata": ["webCommandMetadata": ["url": video]]]],
+            ["text": "\nStream", "navigationEndpoint": endpoint(hls)],
+            ["text": "\nReuse", "navigationEndpoint": endpoint(audio)],
+            ["text": "  ", "navigationEndpoint": endpoint("https://hidden.example.com/secret.mp3")],
+            ["text": "\nhttps://false.example.com/track.mp3", "navigationEndpoint": endpoint("https://example.com/notes.pdf")]
+        ]
+        let old = try parse(["description": ["runs": legacy]])
+        precondition(old.map(\.absoluteString) == [audio, video, hls])
+        let bareLink = command(NSRange(location: 0, length: 4), endpoint("youtube.com" + redirect))
+        let malformed: Object = ["startIndex": 1, "length": Int.max, "onTap": ["innertubeCommand": endpoint(video)]]
+        let bounded = try parse(["attributedDescription": ["content": "Song", "commandRuns": [malformed, bareLink]]])
+        precondition(bounded.map(\.absoluteString) == [audio])
+
+        let unsafe: [String] = [
+            "http://media.example.org/test.mp4", "file://files.example.org/test.mp3", "//media.example.org/clip.mp4",
+            "https://127.0.0.1/test.mp4", "https://[::1]/file.mp3", "https://localhost/track.m4a",
+            "https://sub.localhost/file.mp3", "https://computer.LOCAL./file.mp3",
+            "https://user:pass@media.example.org/clip.mp4", "https://media.example.org:8888/clip.mp4",
+            "https://googlevideo.com/clip.mp4", "https://youtube.com.evil.example/clip.mp4",
+            "https://youtube.com.evil.example" + redirect, "https://www.youtube.com/redirect?q=",
+            "https://youtube.com" + redirect + "&q=" + video, "/redirect?q=http%3A%2F%2Fmedia.example.org%2Ftest.mp4",
+            "/redirect?q=https%3A%2F%2Fwww.youtube.com%2Ftest.mp4",
+            "/redirect?q=https%3A%2F%2F127.0.0.1%2Ftest.mp4", "https://media.example.org/index.html#clip.mp4"
+        ]
+        let badRuns: [Object] = unsafe.map { ["text": "Clip\n", "navigationEndpoint": endpoint($0)] }
+        let rejected = try parse(["description": ["runs": badRuns]])
+        precondition(rejected.isEmpty)
+        let many = (0..<10).map { "https://media.example.org/\($0).mp3" }.joined(separator: "\n")
+        precondition(WatchMetadata.mediaLinks(in: many).count == 6)
     }
 }

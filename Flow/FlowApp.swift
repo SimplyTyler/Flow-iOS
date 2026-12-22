@@ -32,6 +32,7 @@ private struct ProfileWindow: View {
     @AppStorage("appearance") private var appearance = 2
     @AppStorage("palette") private var palette = "default"
     @AppStorage("deepFlowUntil") private var privateUntil = 0.0
+    @AppStorage("publisherStreams") private var publisherStreams = true
     @AppStorage("preferCopies") private var preferCopies = true
     @AppStorage("useEmbeddedPlayer") private var useEmbeddedPlayer = true
     @AppStorage("nativeBackground") private var background = true
@@ -51,6 +52,7 @@ private struct ProfileWindow: View {
                 playback.bind(to: library)
             }
             .onChange(of: media.assets) { _ in playback.syncWatchQueue() }
+            .onChange(of: publisherStreams) { _ in playback.syncWatchQueue() }
             .onChange(of: preferCopies) { _ in playback.syncWatchQueue() }
             .onChange(of: useEmbeddedPlayer) { _ in playback.syncWatchQueue() }
             .onChange(of: library.data.recordHistory) { playback.recordHistory = $0 && !DeepFlow.active }

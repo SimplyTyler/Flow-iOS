@@ -18,7 +18,7 @@ enum NativeSmoke {
 
     static func runIfNeeded(media: MediaStore, playback: NativePlayback, library: Library) async {
         let env = ProcessInfo.processInfo.environment
-        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["tap", "download", "offline", "background", "stream", "saved", "video-background", "mixed"].contains(phase),
+        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["tap", "download", "offline", "background", "stream", "saved", "video-background", "mixed", "publisher-film", "publisher-song"].contains(phase),
               let revision = env["FLOW_SMOKE_REVISION"],
               revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil else { return }
         started = true
@@ -53,6 +53,35 @@ enum NativeSmoke {
                 status("RUN clipped and suspended player checks")
                 try await PlayerStartSmoke.run()
                 status("PASS WKWebView delayed visibility, exactly one start and suspension cancellation")
+            } else if phase == "publisher-film" || phase == "publisher-song" {
+                let song = phase == "publisher-song"
+                let id = song ? "2eZVbrO6Z1M" : "YE7VzlLtp-4"
+                let prefs = UserDefaults.standard
+                defer {
+                    prefs.removeObject(forKey: "publisherStreams")
+                    prefs.removeObject(forKey: "useEmbeddedPlayer")
+                }
+                guard let match = PublisherMedia.match(id) else { throw Failure("No exact match") }
+                prefs.set(false, forKey: "publisherStreams")
+                guard library.preferredCopy(for: id) == nil else { throw Failure("Ignored publisher preference") }
+                prefs.set(true, forKey: "publisherStreams")
+                prefs.set(false, forKey: "useEmbeddedPlayer")
+                guard library.preferredCopy(for: "FlowTest004") == nil else { throw Failure("Unrelated match") }
+                library.play(match.video, asMusic: song, from: [match.video])
+                guard playback.current?.id == match.asset.id, playback.current?.isAudio == song,
+                      library.isMusicSelection == song, library.current?.id == id,
+                      (playback.player.currentItem?.asset as? AVURLAsset)?.url == match.asset.remoteURL else {
+                    throw Failure("Publisher source did not reach AVPlayer")
+                }
+                try await wait("play publisher edition " + match.title, timeout: 60) {
+                    playback.player.currentTime().seconds > 1 && playback.duration > 60 &&
+                        (song || (playback.player.currentItem?.presentationSize.width ?? 0) > 0)
+                }
+                playback.pause()
+                guard !media.assets.contains(where: { $0.id == match.asset.id }) else {
+                    throw Failure("Playback saved a publisher item without a download request")
+                }
+                status("PASS publisher " + id + " via AVPlayer " + String(Int(playback.duration)) + "s")
             } else if phase == "mixed" {
                 let prefs = UserDefaults.standard
                 prefs.set(true, forKey: "playNext")
@@ -93,7 +122,10 @@ enum NativeSmoke {
                     guard let url = search.directSource, url.absoluteString == playlist, search.linkedID == nil else {
                         throw Failure("Search failed to recognize the direct stream")
                     }
-                    let item = try media.add(url: playlist, title: video.title, videoID: video.id)
+                    let description = "Creator stream " + playlist
+                    guard let published = WatchMetadata.mediaLinks(in: description).first,
+                          published.absoluteString == playlist else { throw Failure("Missing creator link") }
+                    let item = try media.add(url: published.absoluteString, title: video.title, videoID: video.id)
                     guard !item.isOffline else { throw Failure("Expected remote video") }
                     playback.recordHistory = false
                     library.play(video)
@@ -218,7 +250,9 @@ enum NativeSmoke {
                 try await wait("resume") { playback.player.currentTime().seconds > 1.9 }
                 playback.stop()
                 step = "add link"
-                let link = try media.add(url: remote, title: "Offline test recording")
+                guard let published = WatchMetadata.mediaLinks(in: "Song " + remote).first,
+                      published.absoluteString == remote else { throw Failure("Missing song link") }
+                let link = try media.add(url: published.absoluteString, title: "Offline test recording")
                 media.download(link)
                 try await wait("download and validate", timeout: 180) {
                     media.assets.contains { $0.id == link.id && $0.isOffline && $0.transferID == nil }

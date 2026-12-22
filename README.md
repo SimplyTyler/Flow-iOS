@@ -46,13 +46,21 @@ On first launch you can choose interests, subscriptions and history settings or 
 
 ### Stream from YouTube
 
-Open **Search**, enter a title or artist, then press **Search** on the keyboard. Select **YouTube Music** for **Songs** or **Music videos**. Tap a result to open it in Flow. Flow uses a matching personal copy first by default. Otherwise the visible YouTube player requests playback once the watch screen is in view. YouTube can still ask you to tap Play or sign in. If a linked copy fails, choose **Play on YouTube** to try the embedded player without removing your copy. No API key, file import or account setup is needed to browse public results.
+Open **Search**, enter a title or artist, then press **Search** on the keyboard. Select **YouTube Music** for **Songs** or **Music videos**. Tap a result to open it in Flow. By default Flow checks for a personal copy and then an exact match in Publisher streams. Otherwise the visible YouTube player requests playback once the watch screen is in view. YouTube can still ask you to tap Play or sign in. If a linked copy fails, choose **Play on YouTube** to try the embedded player without removing your copy. No API key, file import or account setup is needed to browse public results.
 
 **Up next** puts your queue first, followed by search results and related videos. Turn on **Autoplay** there to continue automatically. If YouTube asks you to sign in or restricts the embed, tap **View watch page here** to use YouTube in a Safari window inside Flow, or **Open in YouTube**. Flow has no access to that Safari session. Signing in there does not sign in the embedded player. If the public catalog is unavailable, choose **Open web results**.
 
+### Publisher streams
+
+**Library → Downloads & files → Publisher streams** lists three open films from the [Blender Foundation](https://video.blender.org/) and seven tracks from [Kevin MacLeod](https://incompetech.com/). Tap a title to play its publisher-hosted edition through AVPlayer. The source page and license are shown with each title. The editions can differ from the YouTube uploads.
+
+In YouTube and Music search, look for **Native stream** or **Offline**. A matching video ID opens the supported source when you tap it. Other uploads with similar titles are separate items. To disable automatic publisher matches, turn off **Use publisher streams** in **Player & playback**.
+
+When a public description contains a supported HTTPS media link, **Play natively from the description** shows the destination on the watch screen. Check the host and file before you confirm **Attach and play**. The link may point to a different recording. Flow remembers your selection and prefers the linked file on subsequent plays by default. The external host receives the playback request.
+
 ### Native playback and downloads
 
-**Native playback needs a file or a direct media URL.** YouTube search results normally supply a watch link. Flow keeps YouTube's player available for those videos by default. You can turn off **Settings → Player & playback → Use YouTube’s embedded player**. Videos without another source then show **Open in YouTube** and **Attach my copy**. Background playback and offline storage in Flow require a separate source you have permission to use.
+**Native playback needs a file or a direct media URL.** YouTube search results normally supply a watch link. Flow keeps YouTube's player available for those videos by default. You can turn off **Settings → Player & playback → Use YouTube’s embedded player**. Videos without another source then show **Open in YouTube** and **Attach my copy**. Background playback and offline storage in Flow require a separate source you have permission to use. For a live HLS stream with a seekable window, use **Go live** to catch up. Open **Playback information** to choose an available quality limit.
 
 - **Stream a link** by pasting a direct HTTPS media URL in Search and choosing **Add and play**. You can import files or add links in **Library → Downloads** as well.
 - **Connect a source to a video** from its watch screen. Use **Personal copy → Attach my copy** to select a file, enter a URL or reuse an existing download. When a description includes a supported direct link, look under **Media sources** and check its destination before attaching it. An external link can be a different recording. You can [export your own upload](https://support.google.com/youtube/answer/56100) and attach that file.

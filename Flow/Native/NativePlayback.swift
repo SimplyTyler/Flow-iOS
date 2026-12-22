@@ -4,6 +4,7 @@ import AVFoundation
 import Combine
 import Foundation
 import MediaPlayer
+import Network
 
 /// One session for the full player, mini player, and lock screen. Its lifetime is
 /// independent of the view presenting a particular AVPlayerViewController.
@@ -16,6 +17,12 @@ final class NativePlayback: NSObject, ObservableObject {
     @Published private(set) var playing = false
     @Published private(set) var loading = false
     @Published private(set) var issue: String?
+    @Published private(set) var liveQualityHeight: Int?
+    @Published private(set) var recentBitrate: Double = 0
+    private let pathMonitor = NWPathMonitor()
+    private var connection = 0
+    private var failedSongs = [Bool]()
+    private var lastSize: CGSize = .zero
     @Published var presented = false
     @Published var recordHistory = true
     @Published var repeatAll = false {
@@ -63,6 +70,16 @@ final class NativePlayback: NSObject, ObservableObject {
     override init() {
         super.init()
         positions = UserDefaults.standard.dictionary(forKey: positionKey) as? [String: Double] ?? [:]
+        // Store a recent estimate per connection type, never the network name.
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let type = path.usesInterfaceType(.wifi) ? 2 : path.usesInterfaceType(.cellular) ? 3 :
+                path.usesInterfaceType(.wiredEthernet) ? 1 : 0
+            DispatchQueue.main.async {
+                self?.connection = type
+                self?.recentBitrate = NativePolicy.bandwidth(network: type)
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "flow.playback.network"))
         // AVKit can change the rate and time directly through its transport controls.
         playerObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.transportChanged() }
@@ -75,9 +92,15 @@ final class NativePlayback: NSObject, ObservableObject {
             guard let item = note.object as? AVPlayerItem, item === playback.player.currentItem else { return }
             playback.ended()
         }
+        observe(.AVPlayerItemNewAccessLogEntry) { playback, note in
+            guard let item = note.object as? AVPlayerItem, item === playback.player.currentItem,
+                  !playback.playingLocalFile, let sample = item.accessLog()?.events.last?.observedBitrate,
+                  sample.isFinite, sample > 0 else { return }
+            playback.recentBitrate = NativePolicy.bandwidth(network: playback.connection, sample: sample)
+        }
         observe(.AVPlayerItemFailedToPlayToEndTime) { playback, note in
             guard let item = note.object as? AVPlayerItem, item === playback.player.currentItem else { return }
-            playback.fail("Playback stopped. Check the media file or network connection and try again.")
+            playback.sourceFailed("Playback stopped. Check the media file or network connection and try again.")
         }
         observe(AVAudioSession.interruptionNotification) { playback, note in
             playback.interruption(note)
@@ -91,6 +114,7 @@ final class NativePlayback: NSObject, ObservableObject {
     }
 
     deinit {
+        pathMonitor.cancel()
         if let periodic { player.removeTimeObserver(periodic) }
         for token in notifications { NotificationCenter.default.removeObserver(token) }
         for (command, token) in commands { command.removeTarget(token) }
@@ -124,7 +148,12 @@ final class NativePlayback: NSObject, ObservableObject {
     func syncWatchQueue() {
         guard let current, watchVideos[current.id] != nil, let library else { return }
         let active = MediaStore.shared.assets
-        let sources = Dictionary(active.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var sources = Dictionary(active.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if UserDefaults.standard.object(forKey: "publisherStreams") as? Bool != false {
+            for source in PublisherMedia.all where sources[source.asset.id] == nil {
+                sources[source.asset.id] = source.asset
+            }
+        }
         var resolved = [MediaAsset]()
         var currentIndex = 0
         let retained = library.data.queue.isEmpty ? lastVisited : index
@@ -154,6 +183,7 @@ final class NativePlayback: NSObject, ObservableObject {
     func play(_ asset: MediaAsset, queue items: [MediaAsset] = [],
               watching video: Video? = nil, asMusic: Bool = false) {
         library?.cancelOpening()
+        failedSongs.removeAll()
         saveProgress()
         watchVideos = [:]
         if let video, asset.videoID == video.id { watchVideos[asset.id] = video }
@@ -191,7 +221,29 @@ final class NativePlayback: NSObject, ObservableObject {
         loadCurrent()
     }
 
-    func retry() { if current != nil { loadCurrent() } }
+    func retry() {
+        failedSongs.removeAll()
+        if current != nil { loadCurrent() }
+    }
+
+    func setLiveQuality(_ height: Int) {
+        guard (0...4320).contains(height), liveWindow != nil else { return }
+        liveQualityHeight = height
+        applyLiveQuality()
+    }
+
+    private func applyLiveQuality() {
+        guard liveWindow != nil, let current, let item = player.currentItem else { return }
+        let size = item.presentationSize
+        lastSize = size
+        let height = min(4320, max(0, UserDefaults.standard.integer(forKey: "nativeResolution")))
+        let key = current.id.uuidString
+        let limit = NativePolicy.liveQuality(videoID: key, pickID: liveQualityHeight == nil ? nil : key,
+            pickHeight: liveQualityHeight, height: height, offered: [], portrait: size.height > size.width)
+        // Bound the short edge as on Android. Never pass an unbounded Int32 to AVFoundation.
+        item.preferredMaximumResolution = limit.height == 0 ? .zero :
+            CGSize(width: CGFloat(min(limit.width, 16384)), height: CGFloat(min(limit.maxHeight, 16384)))
+    }
 
     // Keep transport position and pause state when the user switches a running
     // stream to the verified local package. No new watch session or history read.
@@ -237,6 +289,8 @@ final class NativePlayback: NSObject, ObservableObject {
         saveProgress()
         detach()
         current = nil
+        liveQualityHeight = nil
+        failedSongs.removeAll()
         library?.current = nil
         watchVideos.removeAll()
         presented = false
@@ -300,6 +354,8 @@ final class NativePlayback: NSObject, ObservableObject {
         // A queued link may have finished downloading during the previous item.
         let asset = MediaStore.shared.assets.first { $0.id == queue[index].id } ?? queue[index]
         queue[index] = asset
+        if current?.id != asset.id { liveQualityHeight = nil }
+        lastSize = .zero
         current = asset
         selectWatchVideo(asset)
         setBackground(background)
@@ -323,21 +379,24 @@ final class NativePlayback: NSObject, ObservableObject {
         wantsPlay = !background || backgroundAllowed
         player.replaceCurrentItem(with: item)
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-            DispatchQueue.main.async { self?.statusChanged(item) }
+            DispatchQueue.main.async { self?.statusChanged(item, requested: asset.id) }
         }
         updateNowPlaying()
     }
 
-    private func statusChanged(_ item: AVPlayerItem) {
+    private func statusChanged(_ item: AVPlayerItem, requested: UUID) {
         guard item === player.currentItem else { return }
         if item.status == .failed {
-            fail("This media couldn’t be opened. Check that the file or stream is available and supported on iOS.")
+            sourceFailed("This media couldn’t be opened. Check that the file or stream is available and supported on iOS.")
             return
         }
-        guard item.status == .readyToPlay, !ready, let current else { return }
+        guard item.status == .readyToPlay, let current, issue == nil,
+              NativePolicy.acceptLoad(requested: requested, player: current.id,
+                  selected: queue.indices.contains(index) ? queue[index].id : nil, prepared: ready) else { return }
         ready = true
         loading = false
         duration = item.duration.seconds.isFinite ? max(0, item.duration.seconds) : 0
+        applyLiveQuality()
         let watchPosition = watchVideos[current.id].flatMap { library?.data.positions[$0.id]?.seconds }
         if let handoffTime {
             self.handoffTime = nil
@@ -399,7 +458,11 @@ final class NativePlayback: NSObject, ObservableObject {
 
     private func tick() {
         guard ready, let item = player.currentItem, issue == nil else { return }
+        if current?.isHLS == true, item.duration.isIndefinite, item.presentationSize != lastSize {
+            applyLiveQuality()
+        }
         let time = item.currentTime().seconds
+        if time.isFinite && time > 0 && player.timeControlStatus == .playing { failedSongs.removeAll() }
         if time.isFinite { seconds = max(0, time) }
         let total = item.duration.seconds
         if total.isFinite && duration != total {
@@ -421,6 +484,10 @@ final class NativePlayback: NSObject, ObservableObject {
         if let video = watchVideos[current.id], video.id == current.videoID {
             library?.record(video, seconds: time, duration: duration)
         }
+        // Unsaved publisher entries have a session-only asset ID. Their
+        // watch history is already keyed by the durable video ID above.
+        if PublisherMedia.credit(for: current) != nil,
+           !MediaStore.shared.assets.contains(where: { $0.id == current.id }) { return }
         let saved = NativePolicy.start(position: time, duration: duration, audio: current.isAudio)
         if saved > 0 {
             positions[current.id.uuidString] = saved
@@ -453,6 +520,20 @@ final class NativePlayback: NSObject, ObservableObject {
         } else {
             updateNowPlaying()
         }
+    }
+
+    private func sourceFailed(_ message: String) {
+        guard issue == nil else { return }
+        if musicSelection, wantsPlay, canNext, !finished, (!background || backgroundAllowed),
+           UserDefaults.standard.bool(forKey: "playNext") {
+            failedSongs.append(false)
+            if NativePolicy.canSkipFailedSong(index: index, position: seconds, ids: queue.map { $0.id.uuidString },
+                                              failures: failedSongs) {
+                next()
+                return
+            }
+        }
+        fail(message)
     }
 
     private func fail(_ message: String) {

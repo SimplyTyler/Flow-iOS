@@ -150,7 +150,7 @@ struct NativeNowPlaying: View {
             .background(colors.background.ignoresSafeArea())
             .foregroundColor(colors.label)
             .sheet(isPresented: $showFormats) {
-                NativeFormatSheet(player: playback.player)
+                NativeFormatSheet()
             }
             .navigationTitle("Now playing")
             .navigationBarTitleDisplayMode(.inline)
@@ -222,6 +222,20 @@ private struct NativePlaybackNotice: View {
     }
 }
 
+extension NativePlayback {
+    // Seekable intervals may be disjoint. The newest valid interval contains
+    // the live edge. Its start need not be zero, even after a fresh tune-in.
+    var liveWindow: CMTimeRange? {
+        guard current?.isHLS == true, !playingLocalFile, issue == nil, !completed,
+              let item = player.currentItem, item.status == .readyToPlay,
+              item.duration.isIndefinite else { return nil }
+        return item.seekableTimeRanges.map(\.timeRangeValue).filter {
+            $0.isValid && $0.start.seconds.isFinite && $0.end.seconds.isFinite &&
+                $0.duration.seconds.isFinite && $0.duration.seconds > 0
+        }.max { $0.end.seconds < $1.end.seconds }
+    }
+}
+
 private struct NativeTransport: View {
     @EnvironmentObject private var playback: NativePlayback
     @Environment(\.flowColors) private var colors
@@ -232,9 +246,50 @@ private struct NativeTransport: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            if playback.liveWindow != nil {
+                // The broadcast advances even if the viewer has paused.
+                TimelineView(.periodic(from: .now, by: 1)) { _ in liveStatus }
+            }
             if audio && playback.duration > 0 { timeline }
             transport
         }
+    }
+
+    @ViewBuilder private var liveStatus: some View {
+        let position = playback.player.currentTime().seconds
+        if let window = playback.liveWindow, let id = playback.current?.id, position.isFinite {
+            // A paused playhead may have fallen behind the moving window.
+            let origin = min(position, window.start.seconds)
+            let edge = NativePolicy.liveEdge(position: position - origin, duration: window.end.seconds - origin)
+            if edge.atEdge {
+                Label {
+                    Text("LIVE").font(.caption.bold())
+                } icon: {
+                    Circle().fill(.red).frame(width: 8, height: 8)
+                }
+                .accessibilityLabel("Live")
+            } else {
+                Button { goLive(id) } label: {
+                    HStack(spacing: 12) {
+                        Text("\(time(edge.behind)) behind").monospacedDigit().foregroundColor(colors.subtle)
+                        Label("Go live", systemImage: "forward.end.fill").fontWeight(.semibold)
+                    }
+                    .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Go live")
+                .accessibilityValue("\(time(edge.behind)) behind live")
+            }
+        }
+    }
+
+    private func goLive(_ id: UUID) {
+        // Re-read the interval on tap. Its upper bound is exclusive.
+        guard playback.current?.id == id, let window = playback.liveWindow else { return }
+        let seconds = window.end.seconds - min(2, window.duration.seconds / 2)
+        let target = CMTime(seconds: seconds, preferredTimescale: 600)
+        guard target.seconds >= window.start.seconds, target.seconds < window.end.seconds else { return }
+        playback.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        if !playback.playing && !playback.loading { playback.toggle() }
     }
 
     private var timeline: some View {
@@ -357,7 +412,7 @@ struct LinkedPlaybackControls: View {
             sourceRow
         }
         .sheet(isPresented: $formats) {
-            NativeFormatSheet(player: playback.player)
+            NativeFormatSheet()
         }
     }
 
@@ -367,7 +422,8 @@ struct LinkedPlaybackControls: View {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.path.ecg")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(playback.playingLocalFile ? "Offline copy" : "Direct stream")
+                        Text(playback.playingLocalFile ? "Offline copy" :
+                             (PublisherMedia.credit(for: asset) == nil ? "Direct stream" : "Publisher stream"))
                             .font(.subheadline.weight(.semibold))
                         Text(playback.playingLocalFile ? item.subtitle : asset.subtitle).lineLimit(1).font(.caption).foregroundColor(colors.subtle)
                     }
