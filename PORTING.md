@@ -39,12 +39,12 @@ The [watch screen](Flow/Player/WatchScreen.swift) uses the [YouTube IFrame API](
 
 The official Android 3.0.5 APK was tested on an Android 14 Pixel emulator. Its first run, dark theme, initial chip order, regional charts and empty screens informed this port. iOS runs the original interest grouping and chip selection logic after reconstructing a local profile. The port uses a three-interaction threshold for cluster eligibility and recalculates the chip set from history instead of storing Android's previous chip masses. Selecting a learned chip uses the first suggested interest query.
 
-[Profiles](Flow/Profiles.swift) provide separate local libraries and notes. The original iOS Library.json remains the default library. Changing profiles leaves app settings, direct media files and their playback history shared. This is organization on one device, without an authentication boundary.
+[Profiles](Flow/Profiles.swift) provide separate local libraries and notes. The original iOS Library.json remains the default library. Profiles share app settings and media files. Each has its own watch history and [native resume positions](Flow/Native/NativePlayback.swift). Profiles organize a shared device and do not provide access controls.
 
 
-[Neuro](Port/Neuro) keeps Flow's feature extraction, learning updates, channel and topic scoring, and diversity rules. It also brings over [40 language tables](Port/Neuro/resources.txt) and the catalog of 201 topics in 10 categories. JavaScriptCore handles Unicode normalization and word boundaries. The tokenizer uses Flow's normalized word forms in place of the JVM Snowball stemmer. Related spellings can score differently.
+[Neuro](Port/Neuro) keeps Flow's feature extraction, learning updates, channel and topic scoring, and diversity rules. It also brings over [40 language tables](Port/Neuro/resources.txt) and the catalog of 201 topic entries in 10 categories. JavaScriptCore handles Unicode normalization and word boundaries. The tokenizer uses Flow's normalized word forms in place of the JVM Snowball stemmer. Related spellings can score differently.
 
-Each personalized ranking rebuilds its profile from up to 150 recent history entries and 50 saved videos. It excludes videos in the full local history and can omit near-duplicate titles or repeated channels. Choose **Latest** to see all loaded uploads in date order. [Discovery](Flow/Search/CatalogDiscovery.swift) adds rotating YouTube topics and the music showcase. Topic chips query YouTube and fall back to matching local titles and channel names.
+Each personalized ranking rebuilds its profile from up to 150 recent history entries and 50 saved videos. It excludes videos in the full local history and can omit near-duplicate titles or repeated channels. Choose **Recently uploaded** to browse recent uploads from the active feeds. [Discovery](Flow/Search/CatalogDiscovery.swift) adds rotating YouTube topics and the music showcase. Topic chips query YouTube and fall back to matching local titles and channel names.
 
 The [iOS ranker](Flow/AndroidFlow.swift) now supplies previous impressions, negative feedback, interests, fresh subscriptions, related picks from watched videos, view counts, upload ages and duration where supplied. A card must be at least half visible for a second to qualify. The Android ledger and seen gates can hold back repeatedly shown cards. Refresh changes the ranking seed and the topics queried. Sessions with history paused or Deep Flow enabled do not record impressions. Starter channels provide an outage fallback and suggestions during setup.
 
@@ -56,9 +56,9 @@ This is a bounded replay from the local library. The Android Room database, cros
 
 ### Music
 
-[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. Those two files are references, outside the 71 compiled inputs.
+[Music](Port/Music) uses Flow's listening thresholds, artist preferences, ranking and mix selection. The model uses JavaScript dates and Kotlin maps in place of Java calendar and collection classes. [The iOS adapter](Port/Music/FlowMusic.kt) draws on the session and history logic in Android's `MusicBrainEngine.kt` and `MusicBrainBackfill.kt`. The adapter uses those two files as references only.
 
-Swift supplies tracks from the starter music feeds and identifies music history from the channel or how the track was opened. The adapter treats saves as favorite-artist signals. On repeat and Daily mix draw from the local history. A small library can leave either list empty.
+Swift draws on favorite artists, discovery and related tracks, with starter music feeds as a fallback. It identifies music history from the channel or how the track was opened. The adapter treats saves as favorite-artist signals. On repeat and Daily mix draw from the local history. A small library can leave either list empty.
 
 ### Playback and offline storage
 
@@ -84,12 +84,12 @@ Both features are off by default. [Swift](Flow/Player/Community.swift) handles s
 
 ### Imports
 
-[Library](Port/Library) keeps the import checks for Flow playlist and NewPipe subscription JSON, including version checks, YouTube ID validation and deduplication where applicable. Kotlin/JS readers replace JVM URL and JSON handling. [Swift](Flow/Playlists.swift) previews the import and merges accepted entries. Watch Later items go into Saved. Subscriptions need channel IDs, so handles and custom links are skipped. These imports cover UTF-8 JSON up to 16 MiB. Full Android backups and the Android export functions are outside this port.
+[Library](Port/Library) keeps the import checks for Flow playlist and NewPipe subscription JSON, including version checks, YouTube ID validation and deduplication where applicable. Kotlin/JS readers replace JVM URL and JSON handling. [Swift](Flow/Playlists.swift) previews the import and merges accepted entries. Imported Watch Later entries merge into the existing Watch Later list. Subscriptions need channel IDs, so handles and custom links are skipped. These imports cover UTF-8 JSON up to 16 MiB. Full Android backups and the Android export functions are outside this port.
 
 ## Which parts are native to iOS?
 
 - [SwiftUI navigation](Flow/FlowApp.swift), [feeds](Flow/Feed.swift), [search](Flow/Search) and [library storage](Flow/Library.swift) use the [iOS data models](Flow/Core). The app keeps up to 200 distinct history entries in its local library.
-- [WebKit](Flow/Player) hosts optional web results and the YouTube IFrame player. Playback remains subject to embedding restrictions, ads and sign-in requirements. [AVKit](Flow/Native) plays media provided separately by the user.
+- [WebKit](Flow/Player) hosts optional web results and the YouTube IFrame player. Playback remains subject to embedding restrictions, ads and sign-in requirements. [AVPlayer](Flow/Native) plays personal files, supported direct links and matching publisher editions.
 - [The release workflow](.github/workflows/ios.yml) builds the iPhone and iPad app. [The packaging script](scripts/package.py) creates the unsigned IPA and the SideStore update feed. SideStore handles signing and installation. See the [installation guide](README.md#install-with-sidestore).
 
 ## How to check the source

@@ -4,7 +4,7 @@ This repository covers the iPhone and iPad app, its Android code adapters and th
 
 ## Report a problem
 
-Search [existing issues](https://github.com/SimplyTyler/Flow-iOS/issues) first. In a [bug report](https://github.com/SimplyTyler/Flow-iOS/issues/new?template=bug_report.yml), include the steps, expected result, Flow version, device and OS. For playback issues, tell us whether you opened a YouTube video, a file or a direct media link.
+Search [existing issues](https://github.com/SimplyTyler/Flow-iOS/issues) first. In a [bug report](https://github.com/SimplyTyler/Flow-iOS/issues/new?template=bug_report.yml), include the steps, expected result, Flow version, device and OS. For playback issues, tell us whether you opened an embedded YouTube video, a publisher stream, your own file or a direct media link. If you’re comparing the two apps, describe what the Android player did at the same step.
 
 Issues are public. Remove account details, pairing files, private links and tokens from screenshots and logs. A [feature request](https://github.com/SimplyTyler/Flow-iOS/issues/new?template=feature_request.yml) is most useful when it describes what you want to do and where you get stuck.
 

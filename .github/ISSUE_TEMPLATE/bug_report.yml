@@ -6,6 +6,16 @@ body:
     attributes:
       label: What went wrong?
       description: Describe what you expected and what happened instead. Remove personal details from screenshots and error messages.
+  - type: dropdown
+    id: source
+    attributes:
+      label: Which player or source was involved?
+      options:
+        - Embedded YouTube player
+        - Publisher stream
+        - Local file or offline copy
+        - Direct media link or HLS stream
+        - Unsure or unrelated to playback
   - type: textarea
     id: steps
     attributes:
@@ -18,7 +28,7 @@ body:
     attributes:
       label: Device, OS and Flow version
       description: Include the SideStore version if the problem is with installation or updates.
-      placeholder: iPhone 14, iOS 18.5, Flow 0.2.1
+      placeholder: iPhone 14, iOS 18.5, Flow 0.7.1
   - type: dropdown
     id: installation
     attributes:
