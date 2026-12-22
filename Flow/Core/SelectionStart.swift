@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// One initial playback request per player document. The caller supplies a
 /// monotonic clock so layout and document visibility share the same deadline.

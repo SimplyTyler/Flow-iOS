@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 @main
 enum SelectionStartTests {
