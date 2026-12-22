@@ -200,6 +200,13 @@ private struct NativePlaybackNotice: View {
     @EnvironmentObject private var media: MediaStore
 
     @ViewBuilder var body: some View {
+        if let item = playback.current, !playback.playingLocalFile, !playback.completed,
+           media.assets.contains(where: { $0.id == item.id && $0.isOffline }) {
+            Button(action: playback.useDownload) {
+                Label("Switch to downloaded copy", systemImage: "arrow.down.circle.fill")
+            }
+            .font(.subheadline.weight(.semibold))
+        }
         if let issue = playback.issue {
             Label(issue, systemImage: "exclamationmark.circle").font(.callout)
             Button("Retry", action: playback.retry).buttonStyle(.bordered)
@@ -360,9 +367,9 @@ struct LinkedPlaybackControls: View {
                 HStack(spacing: 8) {
                     Image(systemName: "waveform.path.ecg")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.isOffline ? "Offline copy" : "Direct stream")
+                        Text(playback.playingLocalFile ? "Offline copy" : "Direct stream")
                             .font(.subheadline.weight(.semibold))
-                        Text(item.subtitle).lineLimit(1).font(.caption).foregroundColor(colors.subtle)
+                        Text(playback.playingLocalFile ? item.subtitle : asset.subtitle).lineLimit(1).font(.caption).foregroundColor(colors.subtle)
                     }
                     Spacer(minLength: 0)
                 }

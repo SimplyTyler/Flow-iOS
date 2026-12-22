@@ -94,8 +94,8 @@ def make_source(info, repo, size):
         "bundleIdentifier": info["CFBundleIdentifier"],
         "developerName": repo.split("/")[0],
         "localizedDescription": (
-            "Browse a personalized Home, Shorts, Music, subscriptions and your library. Tune recommendations with Your taste and searchable settings. YouTube streams use the embedded player. "
-            "Background audio and offline downloads are available for your files and supported direct media links. "
+            "Browse a personalized Home, Shorts, Music, subscriptions and your library. Tune recommendations with Your taste and searchable settings. YouTube uses an optional embedded player. "
+            "Attach your files or direct streams for native playback, background audio and a shared watch queue. Download supported files and eligible on-demand HLS streams for offline use. "
             "This partial iOS port of the Flow Android Client by A-EDev ranks new uploads "
             "with FlowNeuro and MusicBrain on your device. https://github.com/Flow-Tube/Flow"
         ),

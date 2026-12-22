@@ -43,6 +43,10 @@ final class NativePlayback: NSObject, ObservableObject {
     var canPrevious: Bool { queue.indices.contains(index - 1) }
 
     private var background = false
+    private var handoffTime: Double?
+    var playingLocalFile: Bool {
+        (player.currentItem?.asset as? AVURLAsset)?.url.isFileURL == true
+    }
     private var backgroundAllowed = false
     private var resumeOnInterruptionEnd = false
     private var pausedAt: Date?
@@ -189,6 +193,19 @@ final class NativePlayback: NSObject, ObservableObject {
 
     func retry() { if current != nil { loadCurrent() } }
 
+    // Keep transport position and pause state when the user switches a running
+    // stream to the verified local package. No new watch session or history read.
+    func useDownload() {
+        guard let current, !playingLocalFile, !finished,
+              MediaStore.shared.assets.contains(where: { $0.id == current.id && $0.isOffline }) else { return }
+        let time = player.currentTime().seconds
+        let start = time.isFinite ? max(0, time) : seconds
+        let shouldPlay = wantsPlay || playing
+        loadCurrent()
+        handoffTime = start
+        wantsPlay = shouldPlay && (!background || backgroundAllowed)
+    }
+
     func toggle() {
         if playing || wantsPlay { pause() } else { resume() }
     }
@@ -250,6 +267,7 @@ final class NativePlayback: NSObject, ObservableObject {
 
     private func detach() {
         itemObservation = nil
+        handoffTime = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         ready = false
@@ -321,7 +339,10 @@ final class NativePlayback: NSObject, ObservableObject {
         loading = false
         duration = item.duration.seconds.isFinite ? max(0, item.duration.seconds) : 0
         let watchPosition = watchVideos[current.id].flatMap { library?.data.positions[$0.id]?.seconds }
-        if recordHistory, !DeepFlow.active, let position = positions[current.id.uuidString] ?? watchPosition {
+        if let handoffTime {
+            self.handoffTime = nil
+            seek(to: handoffTime)
+        } else if recordHistory, !DeepFlow.active, let position = positions[current.id.uuidString] ?? watchPosition {
             let start = NativePolicy.start(position: position, duration: duration, audio: current.isAudio)
             if start > 0 { seek(to: start) }
         }

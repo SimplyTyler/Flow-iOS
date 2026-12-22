@@ -101,7 +101,7 @@ jobs:
           fi
           gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS dist/LICENSE.txt dist/Flow-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flow $version" \
-            --notes "Flow $version brings the Android tab order, full-width Home feed, learned topics, Shorts, music charts, local profiles, notes, guided setup, public comments and searchable settings to iOS. FlowNeuro now uses seen cards, interests, and negative feedback. YouTube playback remains embedded and can require sign-in. Quality and codec controls apply to supported personal media. Imported files and supported direct links still support native playback, background audio and offline storage in Library → Downloads & files. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
+            --notes "Flow $version plays attached streams and offline media directly on the watch screen with native audio, queue controls and watch progress. Paste a direct HTTPS media link in Search to play it. Eligible on-demand HLS streams can be saved offline. YouTube watch links alone still need the YouTube player or an external handoff. Disable embeds in Settings under Player & playback. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
           echo "SideStore source $feed" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve verified packages if publishing fails
         if: failure() && hashFiles('dist/SHA256SUMS') != ''

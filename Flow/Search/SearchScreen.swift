@@ -3,6 +3,9 @@ import SwiftUI
 
 struct SearchScreen: View {
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var media: MediaStore
+    @EnvironmentObject private var playback: NativePlayback
+    @State private var pendingStream: URL?
     @Environment(\.flowColors) private var colors
     @Binding var request: SearchRequest?
     @Binding var music: Bool
@@ -33,7 +36,7 @@ struct SearchScreen: View {
                     Text("YouTube Music").tag(true)
                 }
                 .pickerStyle(.segmented)
-                if search.showing || !search.query.isEmpty { filters }
+                if !search.query.contains("://") && (search.showing || !search.query.isEmpty) { filters }
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             List {
@@ -52,6 +55,14 @@ struct SearchScreen: View {
                 search.filters = settings
                 if search.showing { search.run(music: music) }
             }
+        }
+        .alert("Play in Flow?", isPresented: Binding(
+            get: { pendingStream != nil }, set: { if !$0 { pendingStream = nil } }
+        ), presenting: pendingStream) { url in
+            Button("Add and play") { openStream(url) }
+            Button("Cancel", role: .cancel) {}
+        } message: { url in
+            Text("Flow will save this link in Downloads & files on this device.\n\n\(url.absoluteString)")
         }
         .task(id: search.text) {
             await search.suggest(enabled: suggestions)
@@ -133,10 +144,10 @@ struct SearchScreen: View {
             .padding(.horizontal, 14).frame(minHeight: 45).background(colors.surface, in: Capsule())
             if !search.query.isEmpty {
                 Button { submit(search.query) } label: {
-                    Image(systemName: search.linkedID == nil ? "arrow.right.circle.fill" : "play.circle.fill")
+                    Image(systemName: search.linkedID == nil && search.directSource == nil ? "arrow.right.circle.fill" : "play.circle.fill")
                         .font(.system(size: 32))
                 }
-                .accessibilityLabel(search.linkedID == nil ? "Search" : "Open video")
+                .accessibilityLabel(search.linkedID == nil && search.directSource == nil ? "Search" : "Open media")
             }
         }
     }
@@ -183,8 +194,12 @@ struct SearchScreen: View {
         if library.loadingLink { ProgressView("Opening video…") }
         if !search.query.isEmpty {
             Button { submit(search.query) } label: {
-                Label(search.linkedID == nil ? "Search for “\(search.query)”" : "Open video", systemImage: "magnifyingglass")
-                    .lineLimit(2)
+                if let host = search.directSource?.host {
+                    Label("Play stream from \(host)", systemImage: "play.circle.fill").lineLimit(2)
+                } else {
+                    Label(search.linkedID == nil ? "Search for “\(search.query)”" : "Open video", systemImage: "magnifyingglass")
+                        .lineLimit(2)
+                }
             }
             if !search.query.contains("/"), let id = YouTube.videoID(search.query) {
                 Button("Open as a video ID") { editing = false; library.openVideo(id, asMusic: music) }
@@ -296,6 +311,26 @@ struct SearchScreen: View {
         if music { library.data.musicQueries = words } else { library.data.videoQueries = words }
     }
 
+    private func openStream(_ url: URL) {
+        do {
+            let asset: MediaAsset
+            if let existing = media.assets.first(where: { $0.remoteURL == url }) {
+                asset = existing
+            } else {
+                asset = try media.add(url: url.absoluteString, title: "")
+            }
+            search.clearResults()
+            search.text = ""
+            if let id = asset.videoID {
+                let known = library.data.saved + library.data.history + library.data.queue
+                let video = known.first { $0.id == id } ?? Video(id: id, title: asset.title, channel: "Personal copy")
+                playback.play(asset, watching: video, asMusic: music)
+            } else {
+                playback.play(asset)
+            }
+        } catch { library.issue = error.localizedDescription }
+    }
+
     private func submit(_ value: String) {
         let term = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return }
@@ -305,6 +340,16 @@ struct SearchScreen: View {
             search.clearResults()
             library.openVideo(id, asMusic: music || URL(string: term)?.host == "music.youtube.com",
                               isShort: YouTube.shortID(term) == id)
+            return
+        }
+        // Keep direct URLs, especially private query parameters, out of search requests.
+        if let source = search.directSource {
+            if media.assets.contains(where: { $0.remoteURL == source }) { openStream(source) }
+            else { pendingStream = source }
+            return
+        }
+        if term.contains("://") {
+            library.issue = "Use a YouTube watch link or a direct HTTPS media link such as .mp4, .m4a or .m3u8."
             return
         }
         if keepHistory && !DeepFlow.active && term.count <= 256 && !term.contains("://") {

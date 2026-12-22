@@ -52,18 +52,19 @@ Open **Search**, enter a title or artist, then press **Search** on the keyboard.
 
 ### Native playback and downloads
 
-**Your files and direct media links** can play in the background with lock screen controls. **YouTube watch links** open in YouTube’s embedded player, which does not support downloads or background playback through Flow. Some videos require sign-in or opening YouTube.
+**Native playback needs a file or a direct media URL.** YouTube search results normally supply a watch link. Flow keeps YouTube's player available for those videos by default. You can turn off **Settings → Player & playback → Use YouTube’s embedded player**. Videos without another source then show **Open in YouTube** and **Attach my copy**. Background playback and offline storage in Flow require a separate source you have permission to use.
 
-1. Open **Library → Downloads** or **Local media**. Import an audio or video file from Files, or paste a direct HTTPS link you have permission to use.
-2. Choose **Add link** to stream or **Add and download** to keep a copy. A checkmark means Flow validated the file. Check **Offline** for saved copies or **Downloading** to view or cancel transfers.
-3. Tap the down arrow to minimize the player. Use **Settings → Player & playback** to adjust background audio and rewind after a pause.
+- **Stream a link** by pasting a direct HTTPS media URL in Search and choosing **Add and play**. You can import files or add links in **Library → Downloads** as well.
+- **Connect a source to a video** from its watch screen. Use **Personal copy → Attach my copy** to select a file, enter a URL or reuse an existing download. When a description includes a supported direct link, look under **Media sources** and check its destination before attaching it. An external link can be a different recording. You can [export your own upload](https://support.google.com/youtube/answer/56100) and attach that file.
+- **Save for offline use** by tapping the download arrow while playing a direct source. A checkmark means Flow validated the download. Find saved copies under **Offline** or view and cancel transfers under **Downloading**.
+- **Listen in the background** by swiping the watch sheet down or leaving Flow. The native player keeps your queue, supports lock screen controls, and honors **Background audio** in **Player & playback**. The next queued item plays automatically when a native copy is available. The player stops at an item that needs YouTube. **Autoplay** also allows the next suggested item if a native source is available.
 
-For a video you own, [export your upload](https://support.google.com/youtube/answer/56100) and select **Personal copy** then **Attach my copy** on its watch page in Flow. Flow prefers that copy on future plays unless you turn off the preference. You can also find it in **Downloads**.
+Flow prefers an attached offline copy, then an attached stream. If you keep embeds on, you can change this behavior with **Prefer my media copies**. Detaching a source keeps the original in your media library. Media is shared across local profiles. History and resume positions belong to the selected profile.
 
 <details>
 <summary>Supported formats and storage</summary>
 
-Flow supports MP4, M4V, MOV, M4A, MP3, WAV, AAC, AIF, AIFF, CAF and FLAC, subject to device codec support. Direct links need a supported file extension. HLS playlists (`.m3u8`) stream online only.
+Flow supports MP4, M4V, MOV, M4A, MP3, WAV, AAC, AIF, AIFF, CAF and FLAC, subject to device codec support. Direct links need a supported file extension. HLS playlists (`.m3u8`) can stream live or on demand. Eligible, unprotected on-demand HLS streams can also be saved. Live broadcasts cannot be saved.
 
 Downloads may use cellular data. Flow checks free space before saving and keeps a separate local copy of imported files. Its media folder is excluded from device backups. Removing the app deletes its copies.
 

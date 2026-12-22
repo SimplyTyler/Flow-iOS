@@ -18,7 +18,7 @@ enum NativeSmoke {
 
     static func runIfNeeded(media: MediaStore, playback: NativePlayback, library: Library) async {
         let env = ProcessInfo.processInfo.environment
-        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["download", "offline", "background", "stream", "saved"].contains(phase),
+        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["download", "offline", "background", "stream", "saved", "video-background"].contains(phase),
               let revision = env["FLOW_SMOKE_REVISION"],
               revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil else { return }
         started = true
@@ -48,11 +48,23 @@ enum NativeSmoke {
         do {
             library.playback = playback
             playback.bind(to: library)
-            if phase == "background" {
-                guard let item = media.assets.first(where: { $0.isOffline && $0.isAudio }) else {
-                    throw Failure("Missing on-device audio")
+            if phase == "background" || phase == "video-background" {
+                if phase == "video-background" {
+                    let search = CatalogSearch()
+                    search.text = playlist
+                    guard let url = search.directSource, url.absoluteString == playlist, search.linkedID == nil else {
+                        throw Failure("Search failed to recognize the direct stream")
+                    }
+                    let item = try media.add(url: playlist, title: video.title, videoID: video.id)
+                    guard !item.isOffline else { throw Failure("Expected remote video") }
+                    playback.recordHistory = false
+                    library.play(video)
+                } else {
+                    guard let item = media.assets.first(where: { $0.isOffline && $0.isAudio }) else {
+                        throw Failure("Missing on-device audio")
+                    }
+                    playback.play(item)
                 }
-                playback.play(item)
                 try await wait("play before background") { playback.player.currentTime().seconds > 0.15 }
                 playback.setBackground(true)
                 guard playback.playing else { throw Failure("Background audio was disabled by default") }
@@ -68,7 +80,8 @@ enum NativeSmoke {
                          playback.player.currentTime().seconds < before - 1)
                 }
                 playback.pause()
-                status("PASS iOS reported background state with native time advancing")
+                let kind = phase == "video-background" ? "HTTPS video" : "local audio"
+                status("PASS iOS reported background state with \(kind) advancing")
             } else if phase == "stream" {
                 step = "link test stream"
                 let link = try media.add(url: playlist, title: video.title, videoID: video.id)
@@ -98,7 +111,13 @@ enum NativeSmoke {
                 try await wait("download on-demand HLS package", timeout: 155) {
                     media.assets.contains { $0.id == link.id && $0.isOffline && $0.transferID == nil }
                 }
-                status("PASS HTTPS HLS picture and progress, native-only routing and offline package")
+                let position = playback.player.currentTime().seconds
+                playback.useDownload()
+                try await wait("switch stream to offline package while paused") {
+                    playback.playingLocalFile && !playback.playing &&
+                        abs(playback.player.currentTime().seconds - position) < 0.25
+                }
+                status("PASS HTTPS HLS picture, native-only routing, offline package and paused handoff")
             } else if phase == "saved" {
                 guard let local = media.copyForVideo(video.id), local.isOffline,
                       let package = local.packageURL, let second = media.copyForVideo(audio.id) else {
@@ -127,6 +146,9 @@ enum NativeSmoke {
                       library.data.musicIDs?.contains(video.id) == true else {
                     throw Failure("Missing watch context, completion or music event")
                 }
+                library.toggleQueue(video)
+                guard playback.canNext else { throw Failure("Re-queued video was lost") }
+                library.toggleQueue(video)
                 playback.previous()
                 try await wait("previous linked item") {
                     playback.current?.id == local.id && playback.player.currentTime().seconds > 0.4

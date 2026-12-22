@@ -5,13 +5,24 @@ import Foundation
 /// Inspects provider manifests and completed packages. AVFoundation alone selects
 /// renditions, fetches media and owns the download's location.
 enum HLSStore {
+    private final class RedirectCheck: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            guard let url = request.url, (try? MediaAsset.link(url.absoluteString)) != nil else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
     static func prepare(_ url: URL) async throws -> AVURLAsset {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForResource = 30
-        let session = URLSession(configuration: configuration)
+        let session = URLSession(configuration: configuration, delegate: RedirectCheck(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
         // Bound the work for a malformed or recursive set of playlists. Require

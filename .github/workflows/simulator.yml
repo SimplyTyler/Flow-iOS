@@ -72,7 +72,7 @@ jobs:
           mkdir -p "$documents"
           cp Tests/Media/fixture.wav "$documents/fixture.wav"
           xcrun simctl ui "$DEVICE" appearance dark
-          for phase in download offline background stream saved; do
+          for phase in download offline background video-background stream saved; do
             report="$documents/smoke-$phase.txt"
             pid="$(SIMCTL_CHILD_FLOW_SMOKE_PHASE="$phase" SIMCTL_CHILD_FLOW_SMOKE_REVISION="$GITHUB_SHA" \
               xcrun simctl launch "$DEVICE" "$app" | awk 'END {print $NF}')"

@@ -40,6 +40,12 @@ final class CatalogSearch: ObservableObject {
     var showing: Bool { !submitted.isEmpty && query == submitted }
     var linkedID: String? { query.contains("/") ? YouTube.videoID(query) : nil }
 
+    var directSource: URL? {
+        guard query.lowercased().hasPrefix("https://"), let url = try? MediaAsset.link(query),
+              (try? MediaAsset(source: url, title: "", videoID: nil)) != nil else { return nil }
+        return url
+    }
+
     func clearResults() {
         task?.cancel()
         revision = UUID()
