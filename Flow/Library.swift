@@ -304,6 +304,17 @@ final class Library: ObservableObject {
         return MediaStore.shared.copyForVideo(id)
     }
 
+    /// Explicit fallback from a failed attached source. Keep queue and music
+    /// context for this selection without changing future source preferences.
+    func useYouTube(for video: Video) {
+        guard current?.id == video.id, playback?.current?.videoID == video.id,
+              UserDefaults.standard.object(forKey: "useEmbeddedPlayer") as? Bool != false else { return }
+        cancelOpening()
+        playback?.stop()
+        // Keep metadata and Up next for the same watch screen.
+        current = video
+    }
+
     func playNative(_ asset: MediaAsset, for video: Video) {
         guard asset.videoID == video.id, asset.playbackURL != nil else { return }
         linkTask?.cancel()

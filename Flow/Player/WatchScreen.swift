@@ -10,6 +10,7 @@ struct WatchScreen: View {
     @State private var commentsOpen = false
     @State private var detailsOpen = false
     @State private var mediaOpen = false
+    @State private var formatsOpen = false
     @AppStorage("commentsEnabled") private var comments = true
     @AppStorage("relatedEnabled") private var related = true
     @AppStorage("hideWatchedRelated") private var hideWatched = false
@@ -44,7 +45,7 @@ struct WatchScreen: View {
 
     private var embedded: Bool { useEmbeddedPlayer && linked == nil && !NativeArtwork.fixture }
     private var monitorSegments: Bool { embedded && sponsorBlock }
-    private var ended: Bool { linked == nil ? finished : playback.completed }
+    private var activeSelection: Bool { phase == .active && !covered && library.current?.id == video.id }
 
     @ViewBuilder
     private var player: some View {
@@ -127,7 +128,7 @@ struct WatchScreen: View {
         .id(generation)
     }
 
-    private var covered: Bool { watchPage || detailsOpen || mediaOpen || commentsOpen }
+    private var covered: Bool { watchPage || detailsOpen || mediaOpen || commentsOpen || formatsOpen }
     private var info: WatchMetadata? { library.watchMetadata?.videoID == video.id ? library.watchMetadata : nil }
 
     private var suggestions: [Video] {
@@ -142,26 +143,64 @@ struct WatchScreen: View {
 
     private var advance: (() -> Void)? {
         guard let next = nextVideo else { return nil }
-        return { library.play(next, asMusic: library.isMusicSelection) }
+        return {
+            guard activeSelection else { return }
+            library.play(next, asMusic: library.isMusicSelection)
+        }
+    }
+
+    // The native queue handles its own copies. Only hand off an explicitly
+    // queued web item if this watch screen is still visible at completion.
+    private func continueQueue(_ completed: Bool) {
+        guard completed, playback.completed, playback.presented, linked != nil, activeSelection,
+              autoplay, useEmbeddedPlayer, playback.issue == nil, !playback.canNext,
+              let next = library.data.queue.first, next.id != video.id,
+              library.preferredCopy(for: next.id) == nil else { return }
+        library.play(next, asMusic: library.isMusicSelection)
+    }
+
+    private var queueHeading: some View {
+        HStack(spacing: 8) {
+            Text("Up next").font(.headline).accessibilityAddTraits(.isHeader)
+            if embedded, let next = nextVideo {
+                Button {
+                    guard activeSelection else { return }
+                    library.play(next, asMusic: library.isMusicSelection)
+                } label: {
+                    Label("Next", systemImage: "forward.end.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12).frame(minHeight: 34)
+                        .background(colors.surface, in: Capsule())
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play next, \(next.title)")
+                .disabled(!activeSelection)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private var autoplayToggle: some View {
+        if embedded || linked != nil {
+            let queuedNative = linked != nil && playback.canNext && !library.data.queue.isEmpty
+            Toggle(queuedNative ? "Autoplay picks" : "Autoplay", isOn: $autoplay).font(.subheadline)
+        }
     }
 
     @ViewBuilder private var relatedVideos: some View {
         let items = suggestions
         let music = library.isMusicSelection
         if !library.data.queue.isEmpty || related {
-            HStack {
-                Text("Up next").font(.headline)
-                Spacer()
-                if embedded || linked != nil {
-                    let title = linked != nil && !library.data.queue.isEmpty ? "Autoplay picks" : "Autoplay"
-                    Toggle(title, isOn: $autoplay).fixedSize().font(.subheadline)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    queueHeading
+                    autoplayToggle.fixedSize()
                 }
-            }
-            if let next = nextVideo, ended {
-                Button { library.play(next, asMusic: music) } label: {
-                    Label("Play next", systemImage: "forward.end.fill")
+                VStack(alignment: .leading, spacing: 6) {
+                    queueHeading
+                    autoplayToggle
                 }
-                .buttonStyle(.borderedProminent)
             }
             ForEach(library.data.queue.prefix(8)) { item in VideoRow(video: item, asMusic: music) }
             ForEach(items.prefix(24)) { item in VideoRow(video: item, asMusic: music) }
@@ -176,6 +215,16 @@ struct WatchScreen: View {
         }
     }
 
+    @ViewBuilder private var recoveryActions: some View {
+        Button("Watch page") { watchPage = true }.buttonStyle(.borderedProminent)
+            .accessibilityLabel("View watch page here")
+        Button("Retry") { error = nil; generation += 1 }
+            .frame(minHeight: 44)
+        Link("YouTube ↗", destination: video.url)
+            .frame(minHeight: 44)
+            .accessibilityLabel("Open in YouTube")
+    }
+
     @ViewBuilder private var notices: some View {
         if video.isShort == true && library.showShorts { ShortControls(video: video) }
         if monitorSegments, let offer = controls.offer {
@@ -185,18 +234,32 @@ struct WatchScreen: View {
             .buttonStyle(.bordered)
         }
         if embedded, let error {
-            VStack(alignment: .leading, spacing: 9) {
-                Label(error, systemImage: "exclamationmark.circle").font(.subheadline)
-                HStack {
-                    Button("Watch page") { watchPage = true }.buttonStyle(.borderedProminent)
-                        .accessibilityLabel("View watch page here")
-                    Button("Retry") { self.error = nil; generation += 1 }
-                    Spacer()
-                    Link("YouTube ↗", destination: video.url)
+            if error == YouTubePlayer.playHint {
+                Label(error, systemImage: "play.circle")
+                    .font(.subheadline).foregroundColor(colors.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 9) {
+                    Label(error, systemImage: "exclamationmark.circle").font(.subheadline)
+                    if let copy = media.copyForVideo(video.id) {
+                        Button {
+                            guard activeSelection else { return }
+                            self.error = nil
+                            finished = false
+                            library.playNative(copy, for: video)
+                        } label: {
+                            Label(copy.isOffline ? "Play offline copy" : "Play my link", systemImage: "play.fill")
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) { recoveryActions }
+                        VStack(alignment: .leading, spacing: 6) { recoveryActions }
+                    }
+                    .font(.subheadline.weight(.medium))
                 }
-                .font(.subheadline.weight(.medium))
+                .padding(12).background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
             }
-            .padding(12).background(colors.surface, in: RoundedRectangle(cornerRadius: 14))
         }
     }
 
@@ -206,7 +269,20 @@ struct WatchScreen: View {
                 notices
                 WatchHeader(video: video, info: info, details: $detailsOpen, minimizes: linked != nil)
                 if let linked {
-                    LinkedPlaybackControls(asset: linked, onNext: advance).id(linked.id)
+                    LinkedPlaybackControls(formats: $formatsOpen, asset: linked, onNext: advance).id(linked.id)
+                    if playback.issue != nil, useEmbeddedPlayer, !NativeArtwork.fixture {
+                        Button {
+                            guard activeSelection, playback.presented, playback.current?.id == linked.id else { return }
+                            error = nil
+                            finished = false
+                            library.useYouTube(for: video)
+                        } label: {
+                            Label("Play on YouTube", systemImage: "play.rectangle")
+                                .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                        }
+                        .accessibilityHint("Use the YouTube player in Flow for this video")
+                        .disabled(!activeSelection)
+                    }
                 }
                 WatchActions(video: video, info: info, media: $mediaOpen, watchPage: $watchPage)
                 if comments, let token = info?.commentsToken {
@@ -234,6 +310,7 @@ struct WatchScreen: View {
         .background(colors.background.ignoresSafeArea())
         .presentationDragIndicator(.hidden)
         .accessibilityAction(.escape) { dismiss() }
+        .onChange(of: playback.completed, perform: continueQueue)
         .onChange(of: watchPage) { opened in
             if opened && linked != nil { playback.pause() }
         }

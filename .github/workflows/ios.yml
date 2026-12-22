@@ -44,6 +44,9 @@ jobs:
         run: |
           xcodebuild -version
           mkdir -p build
+          node Tests/player-start.cjs
+          xcrun swiftc -swift-version 5 Flow/Core/SelectionStart.swift Tests/SelectionStartTests.swift -o build/SelectionStartTests
+          build/SelectionStartTests
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/CoreTests.swift -o build/CoreTests
           build/CoreTests
           xcrun swiftc -swift-version 5 Flow/Core/*.swift Tests/PlaylistTests.swift -o build/PlaylistTests
@@ -101,7 +104,7 @@ jobs:
           fi
           gh release create "v$version" dist/Flow.ipa dist/source.json dist/icon.png dist/SHA256SUMS dist/LICENSE.txt dist/Flow-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flow $version" \
-            --notes "Flow $version plays attached streams and offline media directly on the watch screen with native audio, queue controls and watch progress. Paste a direct HTTPS media link in Search to play it. Eligible on-demand HLS streams can be saved offline. YouTube watch links alone still need the YouTube player or an external handoff. Disable embeds in Settings under Player & playback. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
+            --notes "Flow $version holds a selection while the watch screen appears and requests playback once the YouTube player is visible. Use Next in Up next or turn on Autoplay to continue a mixed queue while watching. You can switch to YouTube in Flow if a linked copy fails. YouTube can still require a tap or sign-in. Background audio and offline playback remain available for native sources only. Built independently from the [Flow Android Client](https://github.com/Flow-Tube/Flow) by A-EDev. Includes GPLv3 source. Add $feed to SideStore or install Flow.ipa from Files."
           echo "SideStore source $feed" >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve verified packages if publishing fails
         if: failure() && hashFiles('dist/SHA256SUMS') != ''

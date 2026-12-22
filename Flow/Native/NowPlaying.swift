@@ -343,7 +343,7 @@ struct LinkedPlaybackControls: View {
     @EnvironmentObject private var playback: NativePlayback
     @EnvironmentObject private var media: MediaStore
     @Environment(\.flowColors) private var colors
-    @State private var formats = false
+    @Binding var formats: Bool
     let asset: MediaAsset
     let onNext: (() -> Void)?
 

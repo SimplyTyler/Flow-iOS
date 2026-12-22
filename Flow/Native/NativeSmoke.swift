@@ -18,7 +18,7 @@ enum NativeSmoke {
 
     static func runIfNeeded(media: MediaStore, playback: NativePlayback, library: Library) async {
         let env = ProcessInfo.processInfo.environment
-        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["download", "offline", "background", "stream", "saved", "video-background"].contains(phase),
+        guard !started, let phase = env["FLOW_SMOKE_PHASE"], ["tap", "download", "offline", "background", "stream", "saved", "video-background", "mixed"].contains(phase),
               let revision = env["FLOW_SMOKE_REVISION"],
               revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil else { return }
         started = true
@@ -48,7 +48,45 @@ enum NativeSmoke {
         do {
             library.playback = playback
             playback.bind(to: library)
-            if phase == "background" || phase == "video-background" {
+            if phase == "tap" {
+                step = "local WKWebView"
+                status("RUN clipped and suspended player checks")
+                try await PlayerStartSmoke.run()
+                status("PASS WKWebView delayed visibility, exactly one start and suspension cancellation")
+            } else if phase == "mixed" {
+                let prefs = UserDefaults.standard
+                prefs.set(true, forKey: "playNext")
+                prefs.set(false, forKey: "useEmbeddedPlayer")
+                defer {
+                    prefs.removeObject(forKey: "playNext")
+                    prefs.removeObject(forKey: "useEmbeddedPlayer")
+                }
+                let web = Video(id: "FlowTest003", title: "Watch page", channel: "Flow")
+                library.data.queue = [web, video]
+                library.play(audio, asMusic: true)
+                try await wait("native before mixed queue") {
+                    playback.current?.videoID == audio.id && playback.player.currentTime().seconds > 0.1
+                }
+                library.useYouTube(for: audio)
+                guard playback.current?.videoID == audio.id else { throw Failure("Disabled player was used") }
+                prefs.set(true, forKey: "useEmbeddedPlayer")
+                // The fixture suppresses all YouTube requests. Verify the real
+                // watch screen hands control back to the correct library item.
+                try await wait("continue to queued watch page") {
+                    playback.current == nil && library.current?.id == web.id
+                }
+                guard library.isMusicSelection, library.data.queue.map(\.id) == [video.id] else {
+                    throw Failure("Handoff lost the queue or music context")
+                }
+                library.play(video, asMusic: true)
+                try await wait("return to the linked native player") {
+                    playback.current?.videoID == video.id && playback.player.currentTime().seconds > 0.1
+                }
+                library.useYouTube(for: video)
+                guard playback.current == nil, library.current?.id == video.id, library.isMusicSelection,
+                      library.preferredCopy(for: video.id) != nil else { throw Failure("Fallback lost the native copy") }
+                status("PASS mixed queue order, music selection, explicit fallback and disabled embed preference")
+            } else if phase == "background" || phase == "video-background" {
                 if phase == "video-background" {
                     let search = CatalogSearch()
                     search.text = playlist

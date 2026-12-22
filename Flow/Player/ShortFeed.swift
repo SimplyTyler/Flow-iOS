@@ -195,10 +195,17 @@ private struct ShortCard: View {
                                       onError: { error = $0 })
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         if let error {
-                            Button { openPage = true } label: {
-                                Text(error + " · Watch page").font(.caption.weight(.medium))
-                                    .lineLimit(3).multilineTextAlignment(.leading)
-                            }.padding(.horizontal, 12)
+                            if error == YouTubePlayer.playHint {
+                                Label(error, systemImage: "play.circle")
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 12).padding(.top, 8)
+                            } else {
+                                Button { openPage = true } label: {
+                                    Text(error + " · Watch page").font(.caption.weight(.medium))
+                                        .lineLimit(3).multilineTextAlignment(.leading)
+                                        .frame(minHeight: 44)
+                                }.padding(.horizontal, 12)
+                            }
                         }
                         footer
                     } else {
@@ -227,6 +234,9 @@ private struct ShortCard: View {
             .accessibilityAdjustableAction { direction in
                 if direction == .increment { next() } else if canPrevious { previous() }
             }
+        }
+        .onChange(of: inline) { shown in
+            if !shown { error = nil; ended = false }
         }
         .fullScreenCover(isPresented: $openPage) { YouTubeBrowser(url: video.url).ignoresSafeArea() }
     }
