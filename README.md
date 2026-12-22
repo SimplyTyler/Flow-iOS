@@ -52,7 +52,7 @@ Open **Search**, enter a title or artist, then press **Search** on the keyboard.
 
 ### Publisher streams
 
-**Library → Downloads & files → Publisher streams** lists three open films from the [Blender Foundation](https://video.blender.org/) and seven tracks from [Kevin MacLeod](https://incompetech.com/). Tap a title to play its publisher-hosted edition through AVPlayer. The source page and license are shown with each title. The editions can differ from the YouTube uploads.
+**Library → Downloads & files → Publisher streams** lists three open films from the [Blender Foundation](https://video.blender.org/) and seven tracks from [Kevin MacLeod](https://incompetech.com/). Tap a title to play its publisher-hosted edition through AVPlayer. The source page and license are shown with each title. The editions can differ from the YouTube uploads. For Blender films, Flow tries the publisher’s 480p and then 360p editions if the 720p stream fails.
 
 In YouTube and Music search, look for **Native stream** or **Offline**. A matching video ID opens the supported source when you tap it. Other uploads with similar titles are separate items. To disable automatic publisher matches, turn off **Use publisher streams** in **Player & playback**.
 

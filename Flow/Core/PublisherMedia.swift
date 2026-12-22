@@ -10,31 +10,44 @@ struct PublisherMedia: Identifiable, Sendable {
     let author: String
     let page: URL
     let license: String
-    let asset: MediaAsset
+    // Same edition and credit, ordered from highest to lowest resolution.
+    let renditions: [MediaAsset]
+    var asset: MediaAsset { renditions[0] }
+
+    func lowerQuality(after current: MediaAsset) -> MediaAsset? {
+        guard current.videoID == id, !current.isOffline, !current.isAudio,
+              let index = renditions.firstIndex(where: { $0.remoteURL == current.remoteURL }),
+              renditions.indices.contains(index + 1) else { return nil }
+        return renditions[index + 1]
+    }
+
     var video: Video { Video(id: id, title: title, channel: author) }
     var licenseURL: URL { URL(string: "https://creativecommons.org/licenses/by/\(license)/")! }
 
-    private init?(_ key: String, _ title: String, _ author: String, _ page: String, _ license: String, _ url: URL) {
-        guard let page = URL(string: page), let asset = try? MediaAsset(source: url, title: title, videoID: key)
+    private init?(_ key: String, _ title: String, _ author: String, _ page: String, _ license: String, _ urls: [URL]) {
+        guard let page = URL(string: page), !urls.isEmpty,
+              let assets = try? urls.map({ try MediaAsset(source: $0, title: title, videoID: key) })
         else { return nil }
         id = key
         self.title = title
         self.author = author
         self.page = page
         self.license = license
-        self.asset = asset
+        self.renditions = assets
     }
 
     private static func film(_ key: String, _ title: String, _ project: String, _ uuid: String) -> PublisherMedia? {
-        guard let url = URL(string: "https://video.blender.org/object-storage/web_videos/\(uuid)-720.mp4") else { return nil }
-        return PublisherMedia(key, title, "Blender Foundation", "https://\(project).blender.org/about/", "3.0", url)
+        let versions = [720, 480, 360].compactMap { height in
+            URL(string: "https://video.blender.org/object-storage/web_videos/\(uuid)-\(height).mp4")
+        }
+        return PublisherMedia(key, title, "Blender Foundation", "https://\(project).blender.org/about/", "3.0", versions)
     }
 
     private static func song(_ key: String, _ title: String, _ recording: String) -> PublisherMedia? {
         let base = URL(string: "https://incompetech.com/music/royalty-free/mp3-royaltyfree/")!
         return PublisherMedia(key, title, "Kevin MacLeod (incompetech.com)",
             "https://incompetech.com/music/royalty-free/index.html?isrc=\(recording)", "4.0",
-            base.appendingPathComponent(title + ".mp3"))
+            [base.appendingPathComponent(title + ".mp3")])
     }
 
     static let all: [PublisherMedia] = [
@@ -54,6 +67,6 @@ struct PublisherMedia: Identifiable, Sendable {
 
     static func credit(for asset: MediaAsset) -> PublisherMedia? {
         guard let url = asset.remoteURL else { return nil }
-        return all.first { $0.asset.remoteURL == url }
+        return all.first { $0.renditions.contains { $0.remoteURL == url } }
     }
 }

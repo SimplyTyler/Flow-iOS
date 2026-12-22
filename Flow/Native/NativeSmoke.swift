@@ -37,7 +37,13 @@ enum NativeSmoke {
             status("RUN \(name)")
             let end = Date().addingTimeInterval(timeout)
             while true {
-                if let message = media.issue ?? playback.issue { throw Failure(message) }
+                if let message = media.issue ?? playback.issue {
+                    if phase.hasPrefix("publisher-"), let error = playback.player.currentItem?.error as NSError? {
+                        let code = playback.player.currentItem?.errorLog()?.events.last?.errorStatusCode ?? 0
+                        throw Failure(message + " " + error.domain + " " + String(error.code) + " status " + String(code))
+                    }
+                    throw Failure(message)
+                }
                 if until() { return }
                 guard Date() < end else {
                     throw Failure("Timed out at \(playback.player.currentTime().seconds)s, rate \(playback.player.rate)")
@@ -80,14 +86,20 @@ enum NativeSmoke {
                         throw Failure("Publisher source did not reach AVPlayer for " + match.id)
                     }
                     try await wait("play publisher edition " + match.title, timeout: 30) {
-                        playback.player.currentItem === item && item.currentTime().seconds > 1 &&
-                            playback.duration > 60 && (song || item.presentationSize.width > 0)
+                        guard let active = playback.player.currentItem,
+                              let url = (active.asset as? AVURLAsset)?.url,
+                              playback.current?.videoID == match.id,
+                              match.renditions.contains(where: { $0.remoteURL == url }) else { return false }
+                        return active.currentTime().seconds > 1 && playback.duration > 60 &&
+                            (song || active.presentationSize.width > 0)
                     }
                     playback.pause()
                     guard !media.assets.contains(where: { $0.id == match.asset.id }) else {
                         throw Failure("Playback saved a publisher item without a download request")
                     }
-                    confirmed.append(match.id + " " + String(Int(playback.duration)) + "s")
+                    let size = playback.player.currentItem?.presentationSize.height ?? 0
+                    let quality = song || !size.isFinite ? "" : " at " + String(Int(size)) + "p"
+                    confirmed.append(match.id + " " + String(Int(playback.duration)) + "s" + quality)
                 }
                 status("PASS publisher AVPlayer " + confirmed.joined(separator: ", "))
             } else if phase == "mixed" {

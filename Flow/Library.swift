@@ -310,10 +310,11 @@ final class Library: ObservableObject {
 
     func playPublisher(_ source: PublisherMedia) {
         upcoming = []
-        let copy = MediaStore.shared.assets.first {
-            $0.remoteURL == source.asset.remoteURL && $0.videoID == source.id
+        let copies = MediaStore.shared.assets.filter {
+            $0.videoID == source.id && PublisherMedia.credit(for: $0)?.id == source.id
         }
-        playback?.play(copy ?? source.asset, watching: source.video, asMusic: source.asset.isAudio)
+        let copy = copies.first(where: { $0.isOffline }) ?? copies.first ?? source.asset
+        playback?.play(copy, watching: source.video, asMusic: source.asset.isAudio)
     }
 
     /// Explicit fallback from a failed attached source. Keep queue and music

@@ -17,6 +17,14 @@ enum MediaTests {
             precondition(entry.asset.remoteURL?.host == (entry.asset.isAudio ? "incompetech.com" : "video.blender.org"))
             precondition(PublisherMedia.match(entry.id)?.asset.id == entry.asset.id)
             precondition(PublisherMedia.credit(for: entry.asset)?.id == entry.id)
+            precondition(entry.renditions.count == (entry.asset.isAudio ? 1 : 3))
+            var choice: MediaAsset? = entry.asset
+            for version in entry.renditions {
+                precondition(version == choice && version.videoID == entry.id)
+                precondition(PublisherMedia.credit(for: version)?.id == entry.id)
+                choice = entry.lowerQuality(after: version)
+            }
+            precondition(choice == nil)
         }
         precondition(PublisherMedia.match("ye7vzlltp-4") == nil)
         precondition(PublisherMedia.match("Big Buck Bunny") == nil)

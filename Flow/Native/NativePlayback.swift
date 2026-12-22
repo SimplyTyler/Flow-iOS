@@ -150,8 +150,8 @@ final class NativePlayback: NSObject, ObservableObject {
         let active = MediaStore.shared.assets
         var sources = Dictionary(active.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         if UserDefaults.standard.object(forKey: "publisherStreams") as? Bool != false {
-            for source in PublisherMedia.all where sources[source.asset.id] == nil {
-                sources[source.asset.id] = source.asset
+            for source in PublisherMedia.all {
+                for item in source.renditions where sources[item.id] == nil { sources[item.id] = item }
             }
         }
         var resolved = [MediaAsset]()
@@ -524,6 +524,23 @@ final class NativePlayback: NSObject, ObservableObject {
 
     private func sourceFailed(_ message: String) {
         guard issue == nil else { return }
+        // Only switch between known MP4 editions from the same publisher.
+        // The ordered list ends at 360p, so recovery cannot loop or switch hosts.
+        if !playingLocalFile, !finished, let current, queue.indices.contains(index),
+           queue[index].id == current.id, let source = PublisherMedia.credit(for: current),
+           let lower = source.lowerQuality(after: current) {
+            let target = handoffTime ?? (seconds > 0 ? seconds : nil)
+            let playAfterLoad = wantsPlay || playing
+            let alternative = MediaStore.shared.assets.first {
+                $0.remoteURL == lower.remoteURL && $0.videoID == lower.videoID
+            } ?? lower
+            watchVideos[alternative.id] = watchVideos[current.id]
+            queue[index] = alternative
+            loadCurrent(savePrevious: false)
+            handoffTime = target
+            wantsPlay = playAfterLoad && (!background || backgroundAllowed)
+            return
+        }
         if musicSelection, wantsPlay, canNext, !finished, (!background || backgroundAllowed),
            UserDefaults.standard.bool(forKey: "playNext") {
             failedSongs.append(false)
