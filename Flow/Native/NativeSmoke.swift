@@ -55,33 +55,41 @@ enum NativeSmoke {
                 status("PASS WKWebView delayed visibility, exactly one start and suspension cancellation")
             } else if phase == "publisher-film" || phase == "publisher-song" {
                 let song = phase == "publisher-song"
-                let id = song ? "2eZVbrO6Z1M" : "YE7VzlLtp-4"
                 let prefs = UserDefaults.standard
                 defer {
                     prefs.removeObject(forKey: "publisherStreams")
                     prefs.removeObject(forKey: "useEmbeddedPlayer")
                 }
-                guard let match = PublisherMedia.match(id) else { throw Failure("No exact match") }
+                let matches = PublisherMedia.all.filter { $0.asset.isAudio == song }
+                guard !matches.isEmpty else { throw Failure("No publisher entries") }
                 prefs.set(false, forKey: "publisherStreams")
-                guard library.preferredCopy(for: id) == nil else { throw Failure("Ignored publisher preference") }
+                guard matches.allSatisfy({ library.preferredCopy(for: $0.id) == nil }) else {
+                    throw Failure("Ignored publisher preference")
+                }
                 prefs.set(true, forKey: "publisherStreams")
                 prefs.set(false, forKey: "useEmbeddedPlayer")
                 guard library.preferredCopy(for: "FlowTest004") == nil else { throw Failure("Unrelated match") }
-                library.play(match.video, asMusic: song, from: [match.video])
-                guard playback.current?.id == match.asset.id, playback.current?.isAudio == song,
-                      library.isMusicSelection == song, library.current?.id == id,
-                      (playback.player.currentItem?.asset as? AVURLAsset)?.url == match.asset.remoteURL else {
-                    throw Failure("Publisher source did not reach AVPlayer")
+
+                var confirmed = [String]()
+                for match in matches {
+                    library.play(match.video, asMusic: song, from: [match.video])
+                    guard playback.current?.id == match.asset.id, playback.current?.isAudio == song,
+                          library.isMusicSelection == song, library.current?.id == match.id,
+                          let item = playback.player.currentItem,
+                          (item.asset as? AVURLAsset)?.url == match.asset.remoteURL else {
+                        throw Failure("Publisher source did not reach AVPlayer for " + match.id)
+                    }
+                    try await wait("play publisher edition " + match.title, timeout: 30) {
+                        playback.player.currentItem === item && item.currentTime().seconds > 1 &&
+                            playback.duration > 60 && (song || item.presentationSize.width > 0)
+                    }
+                    playback.pause()
+                    guard !media.assets.contains(where: { $0.id == match.asset.id }) else {
+                        throw Failure("Playback saved a publisher item without a download request")
+                    }
+                    confirmed.append(match.id + " " + String(Int(playback.duration)) + "s")
                 }
-                try await wait("play publisher edition " + match.title, timeout: 60) {
-                    playback.player.currentTime().seconds > 1 && playback.duration > 60 &&
-                        (song || (playback.player.currentItem?.presentationSize.width ?? 0) > 0)
-                }
-                playback.pause()
-                guard !media.assets.contains(where: { $0.id == match.asset.id }) else {
-                    throw Failure("Playback saved a publisher item without a download request")
-                }
-                status("PASS publisher " + id + " via AVPlayer " + String(Int(playback.duration)) + "s")
+                status("PASS publisher AVPlayer " + confirmed.joined(separator: ", "))
             } else if phase == "mixed" {
                 let prefs = UserDefaults.standard
                 prefs.set(true, forKey: "playNext")
