@@ -70,42 +70,34 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
         videoID = id
     }
 
-    private static var libraryRoot: URL {
-        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-            .standardizedFileURL.resolvingSymlinksInPath()
-    }
-
-    // The system chooses the package folder and name. Store the components
-    // below this app's Library, never a device-specific container identifier.
-    // Normalize directory suffixes and Foundation's /private/var aliases.
-    private static func components(_ url: URL) -> [String] {
-        url.standardizedFileURL.pathComponents.filter { $0 != "/" && !$0.isEmpty }
-    }
-
+    // iOS 18 can deliver a destination before it exists. Do not resolve a
+    // not-yet-created file against an absolute simulator or device sandbox path.
+    // Reconstruct the destination exclusively below the current app's Library.
     var packageURL: URL? {
-        guard isHLS, let parts = hlsPackage, (2...12).contains(parts.count),
-              parts.last?.lowercased().hasSuffix(".movpkg") == true else { return nil }
-        var url = Self.libraryRoot
-        for part in parts {
+        guard isHLS, let parts = hlsPackage, parts.count == 2,
+              parts[0].hasPrefix("com.apple.UserManagedAssets"),
+              parts[1].lowercased().hasSuffix(".movpkg") else { return nil }
+        var url = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        for (index, part) in parts.enumerated() {
             guard !part.isEmpty, part != ".", part != "..", !part.contains("/"),
                   !part.contains("\\"), !part.contains("\0") else { return nil }
-            url.appendPathComponent(part, isDirectory: true)
-            guard Self.components(url.resolvingSymlinksInPath()) == Self.components(url) else { return nil }
+            url.appendPathComponent(part, isDirectory: index == 0)
+            guard url.lastPathComponent == part else { return nil }
+            if let info = try? FileManager.default.attributesOfItem(atPath: url.path),
+               info[.type] as? FileAttributeType == .typeSymbolicLink { return nil }
         }
         return url
     }
 
     mutating func setPackage(_ location: URL?) throws {
         guard let location else { hlsPackage = nil; return }
-        guard location.isFileURL, ["", "localhost"].contains(location.host ?? "") else {
+        let suffix = location.pathComponents.filter { $0 != "/" && !$0.isEmpty }.suffix(3)
+        guard location.isFileURL, suffix.count == 3, suffix.first == "Library" else {
             throw MediaError.packageLocation
         }
-        let root = Self.components(Self.libraryRoot)
-        let path = Self.components(location.standardizedFileURL.resolvingSymlinksInPath())
-        guard path.starts(with: root) else { throw MediaError.packageLocation }
         let previous = hlsPackage
-        hlsPackage = Array(path.dropFirst(root.count))
-        guard let restored = packageURL, Self.components(restored) == path else {
+        hlsPackage = Array(suffix.dropFirst())
+        guard packageURL != nil else {
             hlsPackage = previous
             throw MediaError.packageLocation
         }

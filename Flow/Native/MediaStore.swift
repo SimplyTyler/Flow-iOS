@@ -218,7 +218,9 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate, 
                 try Task.checkCancellation()
                 guard assets.contains(where: { $0.transferID == token }) else { return }
                 try Self.checkCapacity(remaining: 0)
-                let config = AVAssetDownloadConfiguration(asset: asset, title: item.title)
+                // The title becomes part of the system package filename. Keep the
+                // filename independent of spaces, URL escapes and user input.
+                let config = AVAssetDownloadConfiguration(asset: asset, title: item.id.uuidString)
                 let task = hlsSession.makeAssetDownloadTask(downloadConfiguration: config)
                 task.taskDescription = token.uuidString
                 transfers[token] = task
@@ -361,7 +363,9 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate, 
             if ProcessInfo.processInfo.environment["FLOW_SMOKE_PHASE"] != nil {
                 let report = URL.documentsDirectory.appendingPathComponent("package-location.txt")
                 let components = location.pathComponents.suffix(4)
-                try? String(describing: Array(components)).write(to: report, atomically: true, encoding: .utf8)
+                let root = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].pathComponents.suffix(2)
+                let detail = "File URL \(location.isFileURL), destination \(components), library \(root)"
+                try? detail.write(to: report, atomically: true, encoding: .utf8)
             }
             #endif
             try item.setPackage(location)
