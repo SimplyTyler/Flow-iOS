@@ -75,18 +75,22 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
             .standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    // Only accept AVFoundation movie packages inside this app's Library. Check the
-    // components again on every lookup, including after restoring untrusted JSON.
+    // The system chooses the package folder and name. Store the components
+    // below this app's Library, never a device-specific container identifier.
+    // Normalize directory suffixes and Foundation's /private/var aliases.
+    private static func components(_ url: URL) -> [String] {
+        url.standardizedFileURL.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+    }
+
     var packageURL: URL? {
-        guard isHLS, let parts = hlsPackage, parts.count == 2,
-              parts.first?.hasPrefix("com.apple.UserManagedAssets.") == true,
+        guard isHLS, let parts = hlsPackage, (2...12).contains(parts.count),
               parts.last?.lowercased().hasSuffix(".movpkg") == true else { return nil }
         var url = Self.libraryRoot
         for part in parts {
             guard !part.isEmpty, part != ".", part != "..", !part.contains("/"),
                   !part.contains("\\"), !part.contains("\0") else { return nil }
             url.appendPathComponent(part, isDirectory: true)
-            guard url.standardizedFileURL.resolvingSymlinksInPath().path == url.path else { return nil }
+            guard Self.components(url.resolvingSymlinksInPath()) == Self.components(url) else { return nil }
         }
         return url
     }
@@ -94,19 +98,16 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
     mutating func setPackage(_ location: URL?) throws {
         guard let location else { hlsPackage = nil; return }
         guard location.isFileURL, ["", "localhost"].contains(location.host ?? "") else {
-            throw MediaError.invalidResponse
+            throw MediaError.packageLocation
         }
-        let package = location.standardizedFileURL
-        let parent = package.deletingLastPathComponent().deletingLastPathComponent()
-        // System callbacks may use /private/var where Foundation reports /var.
-        guard parent.resolvingSymlinksInPath().path == Self.libraryRoot.path else {
-            throw MediaError.invalidResponse
-        }
+        let root = Self.components(Self.libraryRoot)
+        let path = Self.components(location.standardizedFileURL.resolvingSymlinksInPath())
+        guard path.starts(with: root) else { throw MediaError.packageLocation }
         let previous = hlsPackage
-        hlsPackage = Array(package.pathComponents.suffix(2))
-        guard packageURL != nil else {
+        hlsPackage = Array(path.dropFirst(root.count))
+        guard let restored = packageURL, Self.components(restored) == path else {
             hlsPackage = previous
-            throw MediaError.invalidResponse
+            throw MediaError.packageLocation
         }
     }
 
@@ -205,11 +206,12 @@ struct MediaAsset: Identifiable, Codable, Hashable, Sendable {
 enum MediaError: LocalizedError {
     case unsupported, invalidLink, badAssociation, invalidResponse, incomplete, unreadable, diskFull, storage
     case server(Int)
-    case inProgress, unsupportedHLS
+    case inProgress, unsupportedHLS, packageLocation
 
     var errorDescription: String? {
         switch self {
         case .inProgress: return "Wait for the download to finish or cancel it before changing the attached video."
+        case .packageLocation: return "Flow could not verify the location iOS assigned to this offline video."
         case .unsupportedHLS: return "Only unprotected, on-demand HLS from supported providers can be saved offline."
         case .unsupported: return "Choose a supported audio or video file. Direct links need a file extension such as .mp4, .mp3 or .m3u8."
         case .invalidLink: return "Use a direct HTTPS media link. Open YouTube links in Search."

@@ -357,6 +357,13 @@ final class MediaStore: NSObject, ObservableObject, URLSessionDownloadDelegate, 
         guard let token = task.taskDescription.flatMap(UUID.init(uuidString:)),
               var item = assets.first(where: { $0.isHLS && $0.transferID == token }) else { return }
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["FLOW_SMOKE_PHASE"] != nil {
+                let report = URL.documentsDirectory.appendingPathComponent("package-location.txt")
+                let components = location.pathComponents.suffix(4)
+                try? String(describing: Array(components)).write(to: report, atomically: true, encoding: .utf8)
+            }
+            #endif
             try item.setPackage(location)
             try upsert(item)
         } catch { endTransfer(token, error: error) }

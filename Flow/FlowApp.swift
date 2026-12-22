@@ -166,6 +166,7 @@ struct RootView: View {
         .task {
             #if DEBUG && targetEnvironment(simulator)
             completedSetup = true
+            if ProcessInfo.processInfo.environment["FLOW_SMOKE_PHASE"] != nil { return }
             if ProcessInfo.processInfo.environment["FLOW_SCREEN_TEST"] == "onboarding" {
                 onboarding = true
                 return

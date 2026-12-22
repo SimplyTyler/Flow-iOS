@@ -89,7 +89,10 @@ jobs:
               fi
               case "$text" in
                 PASS*) break ;;
-                FAIL*) exit 1 ;;
+                FAIL*)
+                  if [[ -f "$documents/package-location.txt" ]]; then cat "$documents/package-location.txt"; fi
+                  xcrun simctl io "$DEVICE" screenshot native-failure.png || true
+                  exit 1 ;;
               esac
               if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > deadline )); then
                 echo "::error::Native test stopped or timed out during $phase. Last status was $text"
